@@ -1467,6 +1467,7 @@ void NodeDB::installDefaultModuleConfig()
     moduleConfig.node_mod_admin.auto_redirect_messages = default_autoredirect_messages_enabled;
     moduleConfig.node_mod_admin.local_stats_over_mesh_enabled = default_local_stats_over_mesh_enabled;
     moduleConfig.node_mod_admin.local_stats_extended_over_mesh_enabled = default_local_stats_extended_over_mesh_enabled;
+    moduleConfig.node_mod_admin.hydra_udp_rx_copy_enabled = default_hydra_udp_rx_copy_enabled;
     moduleConfig.node_mod_admin.additional_chutil = default_chanutil_user_additional;
     moduleConfig.node_mod_admin.additional_txutil = default_chantxutil_user_additional;
 #if defined(LED_NOTIFICATION) || defined(PCA_LED_NOTIFICATION)

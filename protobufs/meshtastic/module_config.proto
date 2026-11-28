@@ -1484,6 +1484,10 @@ message ModuleConfig {
     uint32 zero_hop_max_chutil = 47; // fw+
     // Only when the previous relay is heard directly (hops_away 0).
     bool zero_hop_direct_only = 48; // fw+
+
+    // fw+ 1376 Hydra: send a copy of every LoRa reception to the RPi collector over UDP port 4404
+    // (needs UDP broadcast in network.enabled_protocols). Off by default.
+    bool hydra_udp_rx_copy_enabled = 49; // fw+
   }
 
   // fw+ Broadcast Assist configuration for controlled reflooding of broadcasts

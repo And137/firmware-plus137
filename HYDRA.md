@@ -10,6 +10,10 @@ Based on upstream `develop` from 2026-11-02.
 
 ## Change log
 
+### Build 1376 (2026-11-28)
+- Local stats over the mesh are off by default: NodeModAdmin `local_stats_over_mesh_enabled` and `local_stats_extended_over_mesh_enabled` default to false (airtime), and the send cycle shared by both is once per hour instead of every 5 minutes (`sendLocalStatsExtendedIntervalMs`). Nodes that saved the old settings keep them.
+- Hydra RX copies on UDP port 4404 (every LoRa reception to the RPi collector) are off by default: new NodeModAdmin field `hydra_udp_rx_copy_enabled` (49) gates `udpHandler->sendRxCopy()` in `Router::perhapsHandleReceived()`. It still needs UDP broadcast in `network.enabled_protocols`. Set from the Mesh+ 137 app (FW+ Configuration → General). After the upgrade, RX copies stop until the switch is turned on.
+
 ### Build 1375 (2026-11-23)
 - ShortSlow is the default modem preset after a clean flash or factory reset (`USERPREFS_LORACONFIG_MODEM_PRESET` in `userPrefs.jsonc`).
 - Default MQTT server `loranet.pl`: root `msh/PL`, encryption on, TLS off, no login (`USERPREFS_MQTT_*`). MQTT itself stays off until enabled.

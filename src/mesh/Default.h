@@ -86,8 +86,9 @@ enum class TrafficType { POSITION, TELEMETRY };
 #define default_mqtt_tls_enabled false
 // fw+: node_mod_admin defaults (same values as the fork)
 #define default_sniffer_enabled false
-#define default_local_stats_over_mesh_enabled true
-#define default_local_stats_extended_over_mesh_enabled true
+#define default_local_stats_over_mesh_enabled false          // fw+ 1376: off by default (airtime)
+#define default_local_stats_extended_over_mesh_enabled false // fw+ 1376: off by default (airtime)
+#define default_hydra_udp_rx_copy_enabled false              // fw+ 1376: UDP 4404 RX copies off by default
 #define default_chanutil_user_additional 10
 #define default_chantxutil_user_additional 5
 #define default_autoresponder_enabled false

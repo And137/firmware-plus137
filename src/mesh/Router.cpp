@@ -1795,8 +1795,10 @@ void Router::perhapsHandleReceived(meshtastic_MeshPacket *p)
     }
 #endif
 #if HAS_UDP_MULTICAST
-    // hydra: every LoRa reception (dupes, hop_limit 0, unknown channels too) goes to the RPi collector on a separate port
-    if (udpHandler && p->transport_mechanism == meshtastic_MeshPacket_TransportMechanism_TRANSPORT_LORA &&
+    // hydra: every LoRa reception (dupes, hop_limit 0, unknown channels too) goes to the RPi collector on a separate port,
+    // when enabled in FW+ Configuration (node_mod_admin.hydra_udp_rx_copy_enabled, off by default)
+    if (udpHandler && moduleConfig.node_mod_admin.hydra_udp_rx_copy_enabled &&
+        p->transport_mechanism == meshtastic_MeshPacket_TransportMechanism_TRANSPORT_LORA &&
         (config.network.enabled_protocols & meshtastic_Config_NetworkConfig_ProtocolFlags_UDP_BROADCAST)) {
         udpHandler->sendRxCopy(p);
     }
