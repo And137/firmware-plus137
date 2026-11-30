@@ -464,6 +464,11 @@ message AdminMessage {
     uint32 toggle_muted_node = 49;
 
     /*
+     * fw+ 1377: forget every learned next hop (NodeDB next_hop and route health). No reboot.
+     */
+    bool fwplus_reset_routing_table = 137;
+
+    /*
      * Begins an edit transaction for config, module config, owner, and channel settings changes
      * This will delay the standard *implicit* save to the file system and subsequent reboot behavior until committed (commit_edit_settings)
      */

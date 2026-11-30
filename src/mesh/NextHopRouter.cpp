@@ -10,6 +10,7 @@
 #if HAS_TRAFFIC_MANAGEMENT
 #include "modules/TrafficManagementModule.h"
 #endif
+#include "FloodGuard.h"
 #include "NodeDB.h"
 
 #if USERPREFS_EVENT_MODE
@@ -56,10 +57,14 @@ bool NextHopRouter::relayOpaquePacket(const meshtastic_MeshPacket *p)
     // routing-isolated seen-set. Genuine originator (re)transmissions (hop_start == hop_limit) are
     // always relayed so reliable opaque unicast still propagates (mirrors FloodingRouter's isRepeated).
     const bool isOriginatorTx = p->hop_start > 0 && p->hop_start == p->hop_limit;
-    if (opaqueWasSeenRecently(getFrom(p), p->id) && !isOriginatorTx) {
+    const bool seen = opaqueWasSeenRecently(getFrom(p), p->id);
+    if (seen && !isOriginatorTx) {
         LOG_TRACE("Drop duplicate opaque relay from 0x%08x id 0x%08x", getFrom(p), p->id);
         return false;
     }
+    // fw+ 1377: frames on channels we cannot decrypt count against their originator too (once per frame)
+    if (!seen && floodGuard.noteUnique(p))
+        return false;
 
     meshtastic_MeshPacket *relay = packetPool.allocCopy(*p);
     if (!relay)
@@ -738,6 +743,21 @@ bool NextHopRouter::isRouteStale(const RouteHealth &h, uint32_t now) const
     if (h.consecutiveFailures >= ROUTE_FAILURE_THRESHOLD)
         return true;
     return (uint32_t)(now - h.learnedAtMsec) >= ROUTE_TTL_MSEC;
+}
+
+uint32_t NextHopRouter::resetRoutingTable()
+{
+    uint32_t cleared = 0;
+    for (size_t i = 0; i < nodeDB->getNumMeshNodes(); i++) {
+        meshtastic_NodeInfoLite *n = nodeDB->getMeshNodeByIndex(i);
+        if (n && n->next_hop != NO_NEXT_HOP_PREFERENCE) {
+            n->next_hop = NO_NEXT_HOP_PREFERENCE;
+            cleared++;
+        }
+    }
+    for (auto &h : routeHealth)
+        h = RouteHealth{};
+    return cleared;
 }
 
 void NextHopRouter::clearRouteHealth(NodeNum dest)

@@ -19,6 +19,7 @@
 #if defined(ARCH_ESP32) && !MESHTASTIC_EXCLUDE_WIFI
 #include "MeshtasticOTA.h"
 #endif
+#include "NextHopRouter.h"
 #include "Router.h"
 #include "configuration.h"
 #include "main.h"
@@ -513,6 +514,14 @@ bool AdminModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, meshta
     case meshtastic_AdminMessage_remove_by_nodenum_tag: {
         LOG_INFO("Client got remove_nodenum");
         nodeDB->removeNodeByNum(r->remove_by_nodenum);
+        break;
+    }
+    case meshtastic_AdminMessage_fwplus_reset_routing_table_tag: { // fw+ 1377
+        if (router) {
+            uint32_t cleared = static_cast<NextHopRouter *>(router)->resetRoutingTable();
+            LOG_INFO("Routing table reset: %u next hops forgotten", cleared);
+            saveChanges(SEGMENT_NODEDATABASE, false);
+        }
         break;
     }
     case meshtastic_AdminMessage_add_contact_tag: {

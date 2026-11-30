@@ -59,7 +59,8 @@ The boards added in build 1375 are not tested yet.
 > The Pro-micro build does not limit TX power for an external PA: with the default settings the SX1262 transmits
 > at 22 dBm. With an E22-900M30S or M33S module, set a low `tx_power` in the app before setting the region.
 
-Main additions over upstream: ShortSlow as the default LoRa preset (from build 1375), node statistics on demand
+Main additions over upstream: ShortSlow as the default LoRa preset (from build 1375), a flood guard that ignores a
+node sending too many packets for a penalty time (from build 1377), node statistics on demand
 (OnDemand), telemetry and position limiters,
 opportunistic flooding, NodeMod / SignalReply, Wi-Fi and Bluetooth TX power settings, and extra
 diagnostics (channel utilization, flash and heap counters, relay and duplicate counters).

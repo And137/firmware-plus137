@@ -53,6 +53,8 @@ message NodeStats {
     optional uint32 opportunistic_mode = 38;
     optional bool opportunistic_enabled = 39;
     optional sint32 noise_floor = 40; // hydra: szum radia dBm (ta sama wartość co local_stats.noise_floor)
+    optional uint32 flood_guard_active = 41; // fw+ 1377: nodes penalized by the flood guard right now
+    optional uint32 flood_guard_dropped = 42; // fw+ 1377: packets dropped by the flood guard since boot
 }
 
 message RxPacketHistory {
@@ -101,6 +103,12 @@ message NodeEntry {
     int32 rx_rssi = 7;
     optional sfixed32 latitude_i = 8;
     optional sfixed32 longitude_i = 9;
+    // fw+ 1377 flood guard: seconds of penalty left (set only while the node is penalized)
+    optional uint32 flood_penalty_secs = 10;
+    // fw+ 1377 flood guard: penalties in a row (back to 0 after 6 h without one)
+    optional uint32 flood_strikes = 11;
+    // fw+ 1377: the node is on the ignore list (NodeDB or lora.ignore_incoming)
+    bool manually_ignored = 12;
 }
 
 message ExchangeEntry {
@@ -155,6 +163,11 @@ enum OnDemandType {
     // fw+ Broadcast Assist stats
     REQUEST_BROADCAST_ASSIST_STATS = 28;
     RESPONSE_BROADCAST_ASSIST_STATS = 29;
+    // fw+ 1377: ignored nodes (manual and flood guard) and favorite nodes, answered with node_list
+    REQUEST_NODES_IGNORED = 30;
+    RESPONSE_NODES_IGNORED = 31;
+    REQUEST_NODES_FAVORITE = 32;
+    RESPONSE_NODES_FAVORITE = 33;
 }
 
 message OnDemandRequest {

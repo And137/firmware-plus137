@@ -17,6 +17,7 @@
 #include "StoreForwardModule.h"
 #include "BroadcastAssistModule.h"
 #include "FwPlusVersion.h"
+#include "FloodGuard.h"
 
 
 OnDemandModule *onDemandModule;
@@ -25,6 +26,8 @@ static const int MAX_PACKET_SIZE = 190;
 #define NUM_ONLINE_SECS (60 * 60 * 2) 
 // fw+ 1373: REQUEST_NODES_ONLINE returns only the most recently heard nodes, in one packet
 #define NUM_RECENT_NODES 10
+// fw+ 1377: at most this many entries in the ignored and favorite lists
+#define NUM_LISTED_NODES 20
 #define MAGIC_USB_BATTERY_LEVEL 101
 
 int32_t OnDemandModule::runOnce()
@@ -55,6 +58,8 @@ uint32_t onDemandCooldownMs(uint32_t type)
     case meshtastic_OnDemandType_REQUEST_NODES_DIRECT_ONLINE:
     case meshtastic_OnDemandType_REQUEST_ROUTING_TABLE:
     case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
+    case meshtastic_OnDemandType_REQUEST_NODES_IGNORED:
+    case meshtastic_OnDemandType_REQUEST_NODES_FAVORITE:
         return ON_DEMAND_LIST_COOLDOWN_MS;
     default:
         return ON_DEMAND_COOLDOWN_MS;
@@ -137,6 +142,17 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
             }
             case meshtastic_OnDemandType_REQUEST_NODES_DIRECT_ONLINE: {
                 auto packets = createSegmentedNodeList(true);
+                for (auto &pkt : packets)
+                {
+                    sendPacketToRequester(*pkt, mp);
+                }
+                break;
+            }
+            case meshtastic_OnDemandType_REQUEST_NODES_IGNORED:
+            case meshtastic_OnDemandType_REQUEST_NODES_FAVORITE: {
+                auto packets = t->variant.request.request_type == meshtastic_OnDemandType_REQUEST_NODES_IGNORED
+                                   ? createIgnoredNodeList()
+                                   : createFavoriteNodeList();
                 for (auto &pkt : packets)
                 {
                     sendPacketToRequester(*pkt, mp);
@@ -264,15 +280,92 @@ std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createRecentNo
         recentIndex[pos] = i;
     }
 
-    // fw+ 1375: one 190-byte packet held only 3-4 entries (long name, position, SNR and RSSI per node), so the rest of
-    // the 10 was dropped. The entries now continue in further packets (packet_index / packet_total), still capped at
-    // NUM_RECENT_NODES: usually 2-3 packets instead of the old full 2 h list.
+    std::vector<meshtastic_NodeEntry> entries(keep, meshtastic_NodeEntry(meshtastic_NodeEntry_init_zero));
+    for (size_t i = 0; i < keep; i++)
+        fillNodeEntry(nodeDB->getMeshNodeByIndex(recentIndex[i]), entries[i]);
+    return packNodeList(entries, meshtastic_OnDemandType_RESPONSE_NODES_ONLINE);
+}
+
+// fw+ 1377: ignored nodes. Flood guard penalties first (seconds left, strikes), then nodes ignored in NodeDB and the
+// nodes in lora.ignore_incoming; a node in both keeps one entry with both marks.
+std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createIgnoredNodeList()
+{
+    std::vector<meshtastic_NodeEntry> entries;
+    auto entryFor = [&entries](NodeNum num) -> meshtastic_NodeEntry * {
+        for (auto &e : entries)
+            if (e.node_id == num)
+                return &e;
+        if (entries.size() >= NUM_LISTED_NODES)
+            return nullptr;
+        entries.push_back(meshtastic_NodeEntry_init_zero);
+        entries.back().node_id = num;
+        return &entries.back();
+    };
+    auto describe = [this](meshtastic_NodeEntry &e) {
+        const meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(e.node_id);
+        if (node && !e.long_name[0])
+            fillNodeEntry(node, e);
+    };
+
+    FloodGuard::Penalty penalties[FloodGuard::MAX_ENTRIES];
+    uint8_t penalized = floodGuard.activePenalties(penalties, FloodGuard::MAX_ENTRIES);
+    for (uint8_t i = 0; i < penalized; i++) {
+        meshtastic_NodeEntry *e = entryFor(penalties[i].node);
+        if (!e)
+            break;
+        describe(*e);
+        e->has_flood_penalty_secs = true;
+        e->flood_penalty_secs = penalties[i].remainingSecs;
+        e->has_flood_strikes = true;
+        e->flood_strikes = penalties[i].strikes;
+    }
+    int totalNodes = nodeDB->getNumMeshNodes();
+    for (int i = 0; i < totalNodes; i++) {
+        meshtastic_NodeInfoLite *node = nodeDB->getMeshNodeByIndex(i);
+        if (!nodeInfoLiteIsIgnored(node))
+            continue;
+        meshtastic_NodeEntry *e = entryFor(node->num);
+        if (!e)
+            break;
+        describe(*e);
+        e->manually_ignored = true;
+    }
+    for (pb_size_t i = 0; i < config.lora.ignore_incoming_count; i++) {
+        meshtastic_NodeEntry *e = entryFor(config.lora.ignore_incoming[i]);
+        if (!e)
+            break;
+        describe(*e);
+        e->manually_ignored = true;
+    }
+    return packNodeList(entries, meshtastic_OnDemandType_RESPONSE_NODES_IGNORED);
+}
+
+// fw+ 1377: favorite nodes, at most NUM_LISTED_NODES, our own node left out.
+std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createFavoriteNodeList()
+{
+    std::vector<meshtastic_NodeEntry> entries;
+    int totalNodes = nodeDB->getNumMeshNodes();
+    for (int i = 0; i < totalNodes && entries.size() < NUM_LISTED_NODES; i++) {
+        meshtastic_NodeInfoLite *node = nodeDB->getMeshNodeByIndex(i);
+        if (!nodeInfoLiteIsFavorite(node) || node->num == myNodeInfo.my_node_num)
+            continue;
+        entries.push_back(meshtastic_NodeEntry_init_zero);
+        fillNodeEntry(node, entries.back());
+    }
+    return packNodeList(entries, meshtastic_OnDemandType_RESPONSE_NODES_FAVORITE);
+}
+
+// fw+ 1375: one 190-byte packet held only 3-4 entries (long name, position, SNR and RSSI per node), so the rest of a list
+// was dropped. The entries continue in further packets (packet_index / packet_total). An empty list is one packet.
+std::vector<std::unique_ptr<meshtastic_OnDemand>>
+OnDemandModule::packNodeList(const std::vector<meshtastic_NodeEntry> &entries, meshtastic_OnDemandType responseType)
+{
     std::vector<std::unique_ptr<meshtastic_OnDemand>> packets;
-    auto newPacket = [&packets]() -> meshtastic_NodesList & {
+    auto newPacket = [&packets, responseType]() -> meshtastic_NodesList & {
         std::unique_ptr<meshtastic_OnDemand> onDemand(new meshtastic_OnDemand);
         *onDemand = meshtastic_OnDemand_init_zero;
         onDemand->which_variant = meshtastic_OnDemand_response_tag;
-        onDemand->variant.response.response_type = meshtastic_OnDemandType_RESPONSE_NODES_ONLINE;
+        onDemand->variant.response.response_type = responseType;
         onDemand->variant.response.which_response_data = meshtastic_OnDemandResponse_node_list_tag;
         onDemand->has_packet_index = true;
         onDemand->packet_index = packets.size() + 1;
@@ -283,9 +376,7 @@ std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createRecentNo
 
     meshtastic_NodesList *listRef = &newPacket();
     const size_t cap = sizeof(listRef->node_list) / sizeof(listRef->node_list[0]);
-    for (size_t i = 0; i < keep; i++) {
-        meshtastic_NodeEntry entry = meshtastic_NodeEntry_init_zero;
-        fillNodeEntry(nodeDB->getMeshNodeByIndex(recentIndex[i]), entry);
+    for (const auto &entry : entries) {
         if (listRef->node_list_count >= (pb_size_t)cap)
             listRef = &newPacket();
         listRef->node_list[listRef->node_list_count++] = entry;
@@ -673,6 +764,12 @@ meshtastic_OnDemand OnDemandModule::prepareNodeStats()
     onDemand.variant.response.response_data.node_stats.flash_total_bytes = fsTotalBytes();
 #endif
         
+    // fw+ 1377 flood guard
+    onDemand.variant.response.response_data.node_stats.has_flood_guard_active = true;
+    onDemand.variant.response.response_data.node_stats.flood_guard_active = floodGuard.activeCount();
+    onDemand.variant.response.response_data.node_stats.has_flood_guard_dropped = true;
+    onDemand.variant.response.response_data.node_stats.flood_guard_dropped = floodGuard.droppedCount();
+
     // Safety: if this NodeStats payload would exceed radio MTU, drop non-essential fields
     if (!fitsInPacket(onDemand, MAX_PACKET_SIZE))
     {

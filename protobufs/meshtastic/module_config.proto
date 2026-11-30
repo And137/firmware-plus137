@@ -1488,6 +1488,20 @@ message ModuleConfig {
     // fw+ 1376 Hydra: send a copy of every LoRa reception to the RPi collector over UDP port 4404
     // (needs UDP broadcast in network.enabled_protocols). Off by default.
     bool hydra_udp_rx_copy_enabled = 49; // fw+
+
+    // fw+ 1377 flood guard: a node whose own packets exceed a limit within the window is treated as
+    // ignored (not relayed, not shown) for a penalty time. On by default; favorites are exempt.
+    bool flood_guard_disabled = 50; // fw+
+    // Counting window in seconds; 0 = default (60).
+    uint32 flood_guard_window_secs = 51; // fw+
+    // Unique text messages from one node per window before the penalty; 0 = default (20).
+    uint32 flood_guard_text_limit = 52; // fw+
+    // Unique routing and traceroute packets from one node per window; 0 = default (10).
+    uint32 flood_guard_routing_limit = 53; // fw+
+    // Unique packets of any other kind from one node per window; 0 = default (12).
+    uint32 flood_guard_other_limit = 54; // fw+
+    // First penalty in minutes, doubled for each repeat up to 60; 0 = default (5).
+    uint32 flood_guard_penalty_mins = 55; // fw+
   }
 
   // fw+ Broadcast Assist configuration for controlled reflooding of broadcasts

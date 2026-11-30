@@ -30,6 +30,7 @@
 #include "mqtt/MQTT.h"
 #endif
 #include "Default.h"
+#include "FloodGuard.h"
 #if ARCH_PORTDUINO
 #include "Throttle.h"
 #include "platform/portduino/PortduinoGlue.h"
@@ -1711,6 +1712,13 @@ void Router::dispatchReceived(meshtastic_MeshPacket *p, RxSource src)
         printPacket("packet decoding failed or skipped (no PSK?)", p);
     }
 
+    // fw+ 1377 flood guard: count each unique radio packet against its originator (duplicates were filtered before
+    // handleReceived). The packet that goes over a limit is dropped here, before modules and the relay see it.
+    if (!skipHandle && src == RX_SRC_RADIO && !isFromUs(p) && floodGuard.noteUnique(p)) {
+        cancelSending(p->from, p->id);
+        skipHandle = true;
+    }
+
     // call modules here
     // If this could be a spoofed packet, don't let the modules see it.
     if (!skipHandle) {
@@ -1815,6 +1823,14 @@ void Router::perhapsHandleReceived(meshtastic_MeshPacket *p)
     if (nodeInfoLiteIsIgnored(node)) {
         clearRoutingAuthCache();
         LOG_DEBUG("Ignore msg, 0x%08x is ignored", p->from);
+        packetPool.release(p);
+        return;
+    }
+
+    // fw+ 1377: a node penalized by the flood guard is ignored until its penalty ends
+    if (floodGuard.isPenalized(p->from)) {
+        clearRoutingAuthCache();
+        LOG_DEBUG("Ignore msg, 0x%08x is penalized by the flood guard", p->from);
         packetPool.release(p);
         return;
     }

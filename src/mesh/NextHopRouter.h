@@ -88,6 +88,10 @@ class NextHopRouter : public FloodingRouter
      */
     NextHopRouter();
 
+    /// fw+ 1377: forget every learned next hop (NodeDB next_hop and RAM route health). Returns how many nodes had one.
+    /// The caller saves the NodeDB.
+    uint32_t resetRoutingTable();
+
     /// fw+: one next-hop entry for OnDemand route snapshots (same fields as the fork).
     struct PublicRouteEntry {
         uint32_t dest;
