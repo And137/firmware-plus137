@@ -384,6 +384,11 @@ BOARD_VERSION_SUFFIX = {
     "picow": "PiW",
     "native": "Lx",
     "rak_killer_v2": "RK2",
+    # fw+ 1378: BLE -> UDP bridge variants ("B" first: the Mesh+ 137 app expects a capital letter after the build)
+    "nrf52_promicro_diy_tcxo_bleudp": "BnF",
+    "rak4631_bleudp": "BRak",
+    "seeed_xiao_nrf52840_kit_bleudp": "BXn",
+    "rak_killer_v2_bleudp": "BRK2",
 }
 
 

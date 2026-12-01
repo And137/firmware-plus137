@@ -31,6 +31,9 @@
 #endif
 #include "Default.h"
 #include "FloodGuard.h"
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+#include "platform/nrf52/BleUdpBridge.h"
+#endif
 #if ARCH_PORTDUINO
 #include "Throttle.h"
 #include "platform/portduino/PortduinoGlue.h"
@@ -700,6 +703,9 @@ ErrorCode Router::send(meshtastic_MeshPacket *p)
     if (udpHandler && config.network.enabled_protocols & meshtastic_Config_NetworkConfig_ProtocolFlags_UDP_BROADCAST) {
         udpHandler->onSend(const_cast<meshtastic_MeshPacket *>(p));
     }
+#endif
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    BleUdpBridge::onSend(p); // fw+: the RecoveryGateway BLE bridge puts it on UDP for this nRF52 node
 #endif
 
     // Only already-encrypted frames (relayed, phone-sourced) reach here oversized; perhapsEncode()

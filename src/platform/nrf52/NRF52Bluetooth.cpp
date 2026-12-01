@@ -13,6 +13,9 @@
 #include <InternalFileSystem.h>
 #include <bluefruit.h>
 #include <utility/bonding.h>
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+#include "BleUdpBridge.h"
+#endif
 static BLEService meshBleService = BLEService(BLEUuid(MESH_SERVICE_UUID_16));
 static BLECharacteristic fromNum = BLECharacteristic(BLEUuid(FROMNUM_UUID_16));
 static BLECharacteristic fromRadio = BLECharacteristic(BLEUuid(FROMRADIO_UUID_16));
@@ -189,6 +192,9 @@ void onConnect(uint16_t conn_handle)
 void onDisconnect(uint16_t conn_handle, uint8_t reason)
 {
     LOG_INFO("BLE Disconnected, reason = 0x%x", reason);
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    BleUdpBridge::onDisconnect(conn_handle);
+#endif
     if (bluetoothPhoneAPI) {
         bluetoothPhoneAPI->close();
     }
@@ -336,6 +342,9 @@ void setupMeshService(void)
     logRadio.setCccdWriteCallback(onCccd);
     logRadio.write32(0);
     logRadio.begin();
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    BleUdpBridge::setup(secMode);
+#endif
 }
 static uint32_t configuredPasskey;
 void NRF52Bluetooth::shutdown()

@@ -37,6 +37,10 @@ Fork of the Meshtastic firmware `develop` branch with the FW+ additions, for Mes
 | `heltec-mesh-pocket-5000-inkhud` | Heltec MeshPocket 5000 mAh, InkHUD (nRF52840), from build 1375 | - | `MP5` |
 | `heltec-mesh-pocket-10000-inkhud` | Heltec MeshPocket 10000 mAh, InkHUD (nRF52840), from build 1375 | - | `MP10` |
 | `rak_killer_v2` | [RAK Killer v2](https://github.com/Uroboros67/rak_killer): SuperMini nRF52840 + HT-RA62 (hardware model `PRIVATE_HW`), from build 1375 | - | `RK2` |
+| `nrf52_promicro_diy_tcxo_bleudp` | Pro-micro (as `nrf52_promicro_diy_tcxo`) with the Bluetooth -> UDP bridge for RecoveryGateway, from build 1378 | - | `BnF` |
+| `rak4631_bleudp` | RAK4631 with the Bluetooth -> UDP bridge, from build 1378 | - | `BRak` |
+| `seeed_xiao_nrf52840_kit_bleudp` | Xiao nRF52840 Kit with the Bluetooth -> UDP bridge, from build 1378 | - | `BXn` |
+| `rak_killer_v2_bleudp` | RAK Killer v2 with the Bluetooth -> UDP bridge, from build 1378 | - | `BRK2` |
 | `rp2040-lora` | RP2040-LoRa (RP2040), from build 1375 | - | `R24` |
 | `picow` | Raspberry Pi Pico W with a LoRa module (RP2040), from build 1375 | - | `PiW` |
 | `native` | Linux (`meshtasticd`, x86_64 and arm64, Debian 12 / Raspberry Pi OS Bookworm), from build 1375 | - | `Lx` |
@@ -60,7 +64,9 @@ The boards added in build 1375 are not tested yet.
 > at 22 dBm. With an E22-900M30S or M33S module, set a low `tx_power` in the app before setting the region.
 
 Main additions over upstream: ShortSlow as the default LoRa preset (from build 1375), a flood guard that ignores a
-node sending too many packets for a penalty time (from build 1377), node statistics on demand
+node sending too many packets for a penalty time (from build 1377), a Bluetooth -> UDP bridge that lets an nRF52
+node join UDP multicast through a [RecoveryGateway](https://github.com/And137/RecoveryGateway) (`_bleudp` builds,
+from build 1378), node statistics on demand
 (OnDemand), telemetry and position limiters,
 opportunistic flooding, NodeMod / SignalReply, Wi-Fi and Bluetooth TX power settings, and extra
 diagnostics (channel utilization, flash and heap counters, relay and duplicate counters).

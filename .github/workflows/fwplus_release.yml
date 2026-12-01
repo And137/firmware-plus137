@@ -61,7 +61,7 @@ jobs:
       fail-fast: false
       matrix:
         # Keep in sync with HYDRA / ESP32 / ESP32S3 / NRF52 / RP2040 in bin/fwplus_pack_release.py.
-        env: ${{ fromJSON(inputs.envs || '["hydra", "hydra_psram", "hydraE22P", "hydraE22P_psram", "tbeam", "tlora-v2-1-1_6", "seeed-xiao-s3", "heltec-wsl-v3", "heltec-v3", "heltec-v4", "tbeam-s3-core", "heltec-wireless-paper", "station-g2", "t-deck", "nrf52_promicro_diy_tcxo", "seeed_xiao_nrf52840_kit", "rak4631", "t-echo", "heltec-mesh-node-t114", "heltec-mesh-node-t096", "tracker-t1000-e", "heltec-mesh-pocket-5000-inkhud", "heltec-mesh-pocket-10000-inkhud", "rak_killer_v2", "rp2040-lora", "picow"]') }}
+        env: ${{ fromJSON(inputs.envs || '["hydra", "hydra_psram", "hydraE22P", "hydraE22P_psram", "tbeam", "tlora-v2-1-1_6", "seeed-xiao-s3", "heltec-wsl-v3", "heltec-v3", "heltec-v4", "tbeam-s3-core", "heltec-wireless-paper", "station-g2", "t-deck", "nrf52_promicro_diy_tcxo", "seeed_xiao_nrf52840_kit", "rak4631", "t-echo", "heltec-mesh-node-t114", "heltec-mesh-node-t096", "tracker-t1000-e", "heltec-mesh-pocket-5000-inkhud", "heltec-mesh-pocket-10000-inkhud", "rak_killer_v2", "nrf52_promicro_diy_tcxo_bleudp", "rak4631_bleudp", "seeed_xiao_nrf52840_kit_bleudp", "rak_killer_v2_bleudp", "rp2040-lora", "picow"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
