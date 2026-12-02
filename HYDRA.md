@@ -10,7 +10,7 @@ Based on upstream `develop` from 2026-11-02.
 
 ## Change log
 
-### Build 1380 (2026-12-02)
+### Build 13710 (2026-12-02)
 - `_bleudp` builds: the RecoveryGateway's link may use the phone API while no phone is connected, so the gateway (from `3.1.0-mr10`) can pass the Meshtastic app's TCP connection (port 4403) to the node over Bluetooth. The gateway's first `toRadio` write or `fromRadio` read opens a phone API session for its link; while a phone is connected the gateway's reads are refused with an authorization error. A phone that connects takes the phone API over from the gateway at once (the gateway's session is closed). The UDP bridge on the same link is not affected.
 
 ### Build 1379 (2026-12-02)
