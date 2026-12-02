@@ -10,6 +10,9 @@ Based on upstream `develop` from 2026-11-02.
 
 ## Change log
 
+### Build 1380 (2026-12-02)
+- `_bleudp` builds: the RecoveryGateway's link may use the phone API while no phone is connected, so the gateway (from `3.1.0-mr10`) can pass the Meshtastic app's TCP connection (port 4403) to the node over Bluetooth. The gateway's first `toRadio` write or `fromRadio` read opens a phone API session for its link; while a phone is connected the gateway's reads are refused with an authorization error. A phone that connects takes the phone API over from the gateway at once (the gateway's session is closed). The UDP bridge on the same link is not affected.
+
 ### Build 1379 (2026-12-02)
 - `_bleudp` builds: a phone can connect over Bluetooth while the RecoveryGateway is connected. With the bridge on, Bluefruit starts with two peripheral links (`Bluefruit.begin(2, 0)`), and new linker scripts `nrf52840_s140_v6_2links.ld` / `nrf52840_s140_v7_2links.ld` move the application RAM to `0x20006000` for the larger SoftDevice configuration (about 6 KB less heap). With the bridge off the node keeps one link.
 - The gateway's link is recognised by its device name "Mesh gateway" (read again up to three times if the first read comes back empty) or by its subscription to the bridge characteristic, and is kept out of the phone API: `toRadio` writes and `fromRadio` reads from it are ignored, and `fromNum` and log notifications go only to the phone's link. One phone at a time; a second named phone is disconnected.

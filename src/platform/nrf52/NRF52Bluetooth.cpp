@@ -206,6 +206,13 @@ void onConnect(uint16_t conn_handle)
             return;
         }
     } else {
+        if (connectionHandle != BLE_CONN_HANDLE_INVALID && connectionHandle != conn_handle &&
+            BleUdpBridge::isGatewayConnection(connectionHandle) && bluetoothPhoneAPI) {
+            // The phone comes first: end the gateway's TCP proxy session (its reads now fail, so it drops the client).
+            LOG_INFO("BLE: phone on link %u takes the phone API from the gateway", conn_handle);
+            bluetoothPhoneAPI->close();
+            memset(lastToRadio, 0, sizeof(lastToRadio));
+        }
         connectionHandle = conn_handle;
     }
     if (Bluefruit.connected() < BleUdpBridge::peripheralLinks())
@@ -319,14 +326,42 @@ static void authorizeRead(uint16_t conn_hdl)
     reply.params.write.gatt_status = BLE_GATT_STATUS_SUCCESS;
     sd_ble_gatts_rw_authorize_reply(conn_hdl, &reply);
 }
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+/// fw+: refuse a phone API read from a link that does not hold the API (the gateway learns its proxy session ended).
+static void refuseRead(uint16_t conn_hdl)
+{
+    ble_gatts_rw_authorize_reply_params_t reply = {.type = BLE_GATTS_AUTHORIZE_TYPE_READ};
+    reply.params.read.gatt_status = BLE_GATT_STATUS_ATTERR_INSUF_AUTHORIZATION;
+    sd_ble_gatts_rw_authorize_reply(conn_hdl, &reply);
+}
+
+/// fw+: TCP proxy of the RecoveryGateway: its link may use the phone API while no phone is connected.
+static bool holdsPhoneApi(uint16_t conn_hdl)
+{
+    if (conn_hdl == connectionHandle)
+        return true;
+    if (!BleUdpBridge::isGatewayConnection(conn_hdl))
+        return false;
+    if (connectionHandle != BLE_CONN_HANDLE_INVALID && Bluefruit.connected(connectionHandle))
+        return false; // a phone is connected
+    LOG_INFO("BLE: gateway link %u opens the phone API (TCP proxy)", conn_hdl);
+    connectionHandle = conn_hdl;
+    memset(lastToRadio, 0, sizeof(lastToRadio));
+#ifdef MESHTASTIC_PHONEAPI_ACCESS_CONTROL
+    if (bluetoothPhoneAPI)
+        bluetoothPhoneAPI->setAdminAuthorized(false);
+#endif
+    return true;
+}
+#endif
 /**
  * client is starting read, pull the bytes from our API class
  */
 void onFromRadioAuthorize(uint16_t conn_hdl, BLECharacteristic *chr, ble_gatts_evt_read_t *request)
 {
 #ifdef FWPLUS_BLE_UDP_BRIDGE
-    if (conn_hdl != connectionHandle) { // fw+: only the phone's link reads the phone API
-        authorizeRead(conn_hdl);
+    if (conn_hdl != connectionHandle) { // fw+: only the link holding the phone API reads it
+        refuseRead(conn_hdl);
         return;
     }
 #endif
@@ -346,8 +381,8 @@ void onToRadioWrite(uint16_t conn_hdl, BLECharacteristic *chr, uint8_t *data, ui
 {
     LOG_INFO("toRadioWriteCb data %p, len %u", data, len);
 #ifdef FWPLUS_BLE_UDP_BRIDGE
-    if (conn_hdl != connectionHandle) { // fw+: only the phone's link writes the phone API
-        LOG_WARN("toRadio write from link %u ignored", conn_hdl);
+    if (!holdsPhoneApi(conn_hdl)) { // fw+: the phone's link, or the gateway's while no phone is connected
+        LOG_DEBUG("toRadio write from link %u ignored", conn_hdl);
         return;
     }
 #endif

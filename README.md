@@ -66,7 +66,7 @@ The boards added in build 1375 are not tested yet.
 Main additions over upstream: ShortSlow as the default LoRa preset (from build 1375), a flood guard that ignores a
 node sending too many packets for a penalty time (from build 1377), a Bluetooth -> UDP bridge that lets an nRF52
 node join UDP multicast through a [RecoveryGateway](https://github.com/And137/RecoveryGateway) (`_bleudp` builds,
-from build 1378; a phone can connect next to the gateway from build 1379), node statistics on demand
+from build 1378; a phone can connect next to the gateway from build 1379, the app can connect through the gateway over TCP from build 1380), node statistics on demand
 (OnDemand), telemetry and position limiters,
 opportunistic flooding, NodeMod / SignalReply, Wi-Fi and Bluetooth TX power settings, and extra
 diagnostics (channel utilization, flash and heap counters, relay and duplicate counters).
