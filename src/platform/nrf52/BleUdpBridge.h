@@ -20,8 +20,17 @@
 
 namespace BleUdpBridge
 {
+/// True when the network config enables UDP, i.e. the bridge runs (read before Bluefruit.begin()).
+bool wanted();
+/// Peripheral links to configure: the gateway gets a second one next to the phone while the bridge runs.
+uint8_t peripheralLinks();
 /// Adds the service and its characteristics when UDP is enabled; call after the mesh service, before advertising.
 void setup(SecureMode_t secMode);
+/// NRF52Bluetooth connect hook: true when connHandle is the gateway (central named "Mesh gateway"); that link
+/// then stays out of the phone API.
+bool claimConnection(uint16_t connHandle, const char *peerName);
+/// True for the gateway's link: claimed by name, or subscribed to the bridge.
+bool isGatewayConnection(uint16_t connHandle);
 /// Router::send hook: a frame that goes out over LoRa also goes to the gateway, like udpHandler->onSend().
 void onSend(const meshtastic_MeshPacket *p);
 /// NRF52Bluetooth disconnect hook.

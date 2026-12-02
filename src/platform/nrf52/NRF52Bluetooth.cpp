@@ -136,7 +136,15 @@ static uint8_t toRadioBytes[meshtastic_ToRadio_size];
 // Last ToRadio value received from the phone
 static uint8_t lastToRadio[MAX_TO_FROM_RADIO_SIZE];
 
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+// fw+: the phone's link only; the RecoveryGateway bridge may hold a second one (BleUdpBridge::claimConnection).
+static uint16_t connectionHandle = BLE_CONN_HANDLE_INVALID;
+// fw+: false between shutdown() and startAdv()/resumeAdvertising(); Bluefruit only re-advertises on its own once no
+// link is left, so onDisconnect() restarts it while the other link (gateway or phone) stays up.
+static bool advertisingWanted = true;
+#else
 static uint16_t connectionHandle;
+#endif
 static bool passkeyShowing;
 
 class BluetoothPhoneAPI : public PhoneAPI
@@ -149,7 +157,11 @@ class BluetoothPhoneAPI : public PhoneAPI
         PhoneAPI::onNowHasData(fromRadioNum);
 
         LOG_INFO("BLE notify fromNum");
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+        fromNum.notify32(connectionHandle, fromRadioNum); // not to the gateway's link
+#else
         fromNum.notify32(fromRadioNum);
+#endif
     }
 
     /// Check the current underlying physical link to see if the client is currently connected
@@ -165,10 +177,42 @@ void onConnect(uint16_t conn_handle)
 {
     // Get the reference to current connection
     BLEConnection *connection = Bluefruit.Connection(conn_handle);
+#ifndef FWPLUS_BLE_UDP_BRIDGE
     connectionHandle = conn_handle;
+#endif
     char central_name[32] = {0};
     connection->getPeerName(central_name, sizeof(central_name));
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    // fw+: the name tells the gateway apart; the first read right after connecting sometimes comes back empty.
+    for (int i = 0; i < 3 && central_name[0] == 0 && Bluefruit.connected(conn_handle); i++) {
+        delay(300);
+        connection->getPeerName(central_name, sizeof(central_name));
+    }
+#endif
     LOG_INFO("BLE Connected to %s", central_name);
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    // fw+: two peripheral links while the bridge runs: the gateway's stays out of the phone API, one phone at a time.
+    if (BleUdpBridge::claimConnection(conn_handle, central_name)) {
+        LOG_INFO("BLE link %u is the UDP bridge gateway", conn_handle);
+    } else if (connectionHandle != BLE_CONN_HANDLE_INVALID && connectionHandle != conn_handle &&
+               Bluefruit.connected(connectionHandle) && !BleUdpBridge::isGatewayConnection(connectionHandle)) {
+        if (central_name[0] == 0) {
+            // Unnamed: may be the gateway, which then subscribes to the bridge; keep it off the phone API.
+            LOG_WARN("BLE: unnamed link %u next to the phone, kept off the phone API", conn_handle);
+            return; // both links taken: nothing to advertise, no change to the phone session
+        } else {
+            LOG_WARN("BLE: a phone is already connected, dropping link %u", conn_handle);
+            connection->disconnect();
+            return;
+        }
+    } else {
+        connectionHandle = conn_handle;
+    }
+    if (Bluefruit.connected() < BleUdpBridge::peripheralLinks())
+        Bluefruit.Advertising.start(0); // keep the free link reachable
+    if (BleUdpBridge::isGatewayConnection(conn_handle))
+        return; // no phone session, no status change for the screen
+#endif
 
     // A new physical link must start unauthenticated. The auth slot is keyed by
     // the (single, reused) bluetoothPhoneAPI instance, so a prior session's
@@ -194,6 +238,11 @@ void onDisconnect(uint16_t conn_handle, uint8_t reason)
     LOG_INFO("BLE Disconnected, reason = 0x%x", reason);
 #ifdef FWPLUS_BLE_UDP_BRIDGE
     BleUdpBridge::onDisconnect(conn_handle);
+    if (advertisingWanted && !Bluefruit.Advertising.isRunning())
+        Bluefruit.Advertising.start(0); // the other link is still up, so Bluefruit will not restart it itself
+    if (conn_handle != connectionHandle)
+        return; // the gateway's or a refused link: the phone session goes on
+    connectionHandle = BLE_CONN_HANDLE_INVALID;
 #endif
     if (bluetoothPhoneAPI) {
         bluetoothPhoneAPI->close();
@@ -256,6 +305,9 @@ void startAdv(void)
      * https://developer.apple.com/library/content/qa/qa1931/_index.html
      */
     Bluefruit.Advertising.restartOnDisconnect(true);
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    advertisingWanted = true;
+#endif
     Bluefruit.Advertising.setInterval(32, 668); // in unit of 0.625 ms
     Bluefruit.Advertising.setFastTimeout(30);   // number of seconds in fast mode
     Bluefruit.Advertising.start(0); // 0 = Don't stop advertising after n seconds.  FIXME, we should stop advertising after X
@@ -272,6 +324,12 @@ static void authorizeRead(uint16_t conn_hdl)
  */
 void onFromRadioAuthorize(uint16_t conn_hdl, BLECharacteristic *chr, ble_gatts_evt_read_t *request)
 {
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    if (conn_hdl != connectionHandle) { // fw+: only the phone's link reads the phone API
+        authorizeRead(conn_hdl);
+        return;
+    }
+#endif
     if (request->offset == 0) {
         // If the read is long, we will get multiple authorize invocations - we only populate data on the first
         size_t numBytes = bluetoothPhoneAPI->getFromRadio(fromRadioBytes);
@@ -287,6 +345,12 @@ void onFromRadioAuthorize(uint16_t conn_hdl, BLECharacteristic *chr, ble_gatts_e
 void onToRadioWrite(uint16_t conn_hdl, BLECharacteristic *chr, uint8_t *data, uint16_t len)
 {
     LOG_INFO("toRadioWriteCb data %p, len %u", data, len);
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    if (conn_hdl != connectionHandle) { // fw+: only the phone's link writes the phone API
+        LOG_WARN("toRadio write from link %u ignored", conn_hdl);
+        return;
+    }
+#endif
     if (memcmp(lastToRadio, data, len) != 0) {
         LOG_DEBUG("New ToRadio packet");
         memcpy(lastToRadio, data, len);
@@ -356,6 +420,9 @@ void NRF52Bluetooth::shutdown()
     // Clear the auto-restart flag before dropping the link: our DISCONNECTED event is only processed
     // after this callback returns and would re-start advertising. startAdv()/resumeAdvertising() re-set it.
     Bluefruit.Advertising.restartOnDisconnect(false);
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    advertisingWanted = false;
+#endif
     Bluefruit.Advertising.stop();
     disconnect();
 }
@@ -388,7 +455,14 @@ void NRF52Bluetooth::setup()
     LOG_INFO("Init the Bluefruit nRF52 module");
     Bluefruit.autoConnLed(false);
     Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    // fw+: room for the phone next to the gateway (nrf52840_s140_v*_2links.ld reserves the SoftDevice RAM).
+    const uint8_t prphLinks = BleUdpBridge::peripheralLinks();
+    LOG_INFO("Bluefruit: %u peripheral link(s)", prphLinks);
+    if (!Bluefruit.begin(prphLinks, 0)) {
+#else
     if (!Bluefruit.begin()) {
+#endif
         // sd_ble_enable() rejected our RAM base: the linker RAM ORIGIN
         // (src/platform/nrf52/nrf52840_s140_v*.ld) is below what the SoftDevice needs for the
         // current Bluefruit config. Without this check the node would silently run without BLE.
@@ -491,6 +565,9 @@ void NRF52Bluetooth::resumeAdvertising()
         Bluefruit.Security.setPairPasskeyCallback(NRF52Bluetooth::onPairingPasskey);
 
     Bluefruit.Advertising.restartOnDisconnect(true);
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    advertisingWanted = true;
+#endif
     Bluefruit.Advertising.setInterval(32, 668); // in unit of 0.625 ms
     Bluefruit.Advertising.setFastTimeout(30);   // number of seconds in fast mode
     Bluefruit.Advertising.start(0);
@@ -622,8 +699,15 @@ void NRF52Bluetooth::sendLog(const uint8_t *logMessage, size_t length)
 {
     if (!isConnected() || length > 512)
         return;
+#ifdef FWPLUS_BLE_UDP_BRIDGE
+    if (logRadio.indicateEnabled(connectionHandle))
+        logRadio.indicate(connectionHandle, logMessage, (uint16_t)length);
+    else
+        logRadio.notify(connectionHandle, logMessage, (uint16_t)length);
+#else
     if (logRadio.indicateEnabled())
         logRadio.indicate(logMessage, (uint16_t)length);
     else
         logRadio.notify(logMessage, (uint16_t)length);
+#endif
 }

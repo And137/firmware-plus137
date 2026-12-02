@@ -27,6 +27,8 @@ BLECharacteristic toNode(TO_NODE_UUID);
 BLECharacteristic fromNode(FROM_NODE_UUID);
 
 volatile uint16_t bridgeConn = BLE_CONN_HANDLE_INVALID;
+volatile uint16_t gatewayConn = BLE_CONN_HANDLE_INVALID; // the link whose central named itself "Mesh gateway"
+const char GATEWAY_NAME[] = "Mesh gateway";               // RecoveryGateway's GAP device name (ble_bridge.c)
 bool active = false; // set once at boot: changing the network config reboots the node
 
 // Reassembly; only touched from the BLE write callback.
@@ -128,9 +130,33 @@ void onCccd(uint16_t connHandle, BLECharacteristic *chr, uint16_t value)
 
 namespace BleUdpBridge
 {
+bool wanted()
+{
+    return (config.network.enabled_protocols & meshtastic_Config_NetworkConfig_ProtocolFlags_UDP_BROADCAST) != 0;
+}
+
+uint8_t peripheralLinks()
+{
+    return wanted() ? 2 : 1;
+}
+
+bool claimConnection(uint16_t connHandle, const char *peerName)
+{
+    if (!active || !peerName || strcmp(peerName, GATEWAY_NAME) != 0)
+        return false;
+    gatewayConn = connHandle;
+    return true;
+}
+
+bool isGatewayConnection(uint16_t connHandle)
+{
+    // By name at connect, or by the subscription when the name read failed.
+    return connHandle != BLE_CONN_HANDLE_INVALID && (connHandle == gatewayConn || connHandle == bridgeConn);
+}
+
 void setup(SecureMode_t secMode)
 {
-    active = (config.network.enabled_protocols & meshtastic_Config_NetworkConfig_ProtocolFlags_UDP_BROADCAST) != 0;
+    active = wanted();
     if (!active) {
         LOG_INFO("BLE bridge: off (UDP disabled in the network config)");
         return;
@@ -189,6 +215,8 @@ void onSend(const meshtastic_MeshPacket *p)
 
 void onDisconnect(uint16_t connHandle)
 {
+    if (connHandle == gatewayConn)
+        gatewayConn = BLE_CONN_HANDLE_INVALID;
     if (connHandle == bridgeConn) {
         bridgeConn = BLE_CONN_HANDLE_INVALID;
         rxSeq = -1;
