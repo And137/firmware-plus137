@@ -47,7 +47,9 @@ typedef enum _meshtastic_OnDemandType {
     meshtastic_OnDemandType_REQUEST_NODES_IGNORED = 30,
     meshtastic_OnDemandType_RESPONSE_NODES_IGNORED = 31,
     meshtastic_OnDemandType_REQUEST_NODES_FAVORITE = 32,
-    meshtastic_OnDemandType_RESPONSE_NODES_FAVORITE = 33
+    meshtastic_OnDemandType_RESPONSE_NODES_FAVORITE = 33,
+    /* fw+ 13711: the request needs the requester's key in our admin keys (routing table), not answered */
+    meshtastic_OnDemandType_RESPONSE_NOT_AUTHORIZED = 34
 } meshtastic_OnDemandType;
 
 /* Routing table structures for UI */
@@ -328,8 +330,8 @@ extern "C" {
 
 /* Helper constants for enums */
 #define _meshtastic_OnDemandType_MIN meshtastic_OnDemandType_UNKNOWN_TYPE
-#define _meshtastic_OnDemandType_MAX meshtastic_OnDemandType_RESPONSE_NODES_FAVORITE
-#define _meshtastic_OnDemandType_ARRAYSIZE ((meshtastic_OnDemandType)(meshtastic_OnDemandType_RESPONSE_NODES_FAVORITE+1))
+#define _meshtastic_OnDemandType_MAX meshtastic_OnDemandType_RESPONSE_NOT_AUTHORIZED
+#define _meshtastic_OnDemandType_ARRAYSIZE ((meshtastic_OnDemandType)(meshtastic_OnDemandType_RESPONSE_NOT_AUTHORIZED+1))
 
 #define _meshtastic_RouteSource_MIN meshtastic_RouteSource_ROUTE_SOURCE_UNSPECIFIED
 #define _meshtastic_RouteSource_MAX meshtastic_RouteSource_ROUTE_SOURCE_LEGACY

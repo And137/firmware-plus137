@@ -18,11 +18,15 @@
 #include "BroadcastAssistModule.h"
 #include "FwPlusVersion.h"
 #include "FloodGuard.h"
+#include "AdminKeys.h"
 
 
 OnDemandModule *onDemandModule;
 static const int MAX_NODES_PER_PACKET = 10;
 static const int MAX_PACKET_SIZE = 190;
+// fw+ 13711: gaps between the packets of a multi-packet reply
+static const int32_t ON_DEMAND_PHONE_PACE_MS = 50;
+static const int32_t ON_DEMAND_MESH_PACE_MS = 1000;
 #define NUM_ONLINE_SECS (60 * 60 * 2) 
 // fw+ 1373: REQUEST_NODES_ONLINE returns only the most recently heard nodes, in one packet
 #define NUM_RECENT_NODES 10
@@ -32,6 +36,8 @@ static const int MAX_PACKET_SIZE = 190;
 
 int32_t OnDemandModule::runOnce()
 {
+    if (sendNextSegments())
+        return pendingReply.toPhone ? ON_DEMAND_PHONE_PACE_MS : ON_DEMAND_MESH_PACE_MS;
     return default_broadcast_interval_secs;
 }
 
@@ -86,6 +92,20 @@ bool onDemandRateLimited(NodeNum from, uint32_t type)
     *slot = {from, (uint16_t)type, now};
     return false;
 }
+
+/**
+ * fw+ 13711: the routing table goes out in several packets, so another node gets it only when its request came
+ * PKI-encrypted with a key from our admin keys, as for remote admin. Our own phone always gets it.
+ */
+bool onDemandNeedsAdminKey(uint32_t type)
+{
+    return type == meshtastic_OnDemandType_REQUEST_ROUTING_TABLE;
+}
+
+bool onDemandFromAdmin(const meshtastic_MeshPacket &mp)
+{
+    return mp.pki_encrypted && mp.public_key.size == 32 && AdminKeys::isAuthorized(mp.public_key.bytes);
+}
 } // namespace
 
 bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, meshtastic_OnDemand *t)
@@ -100,6 +120,15 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
             onDemandRateLimited(mp.from, t->variant.request.request_type)) {
             LOG_DEBUG("OnDemand: request %u from 0x%08x within cooldown, not answered", t->variant.request.request_type, mp.from);
             return true; // handled: no answer
+        }
+        if (mp.from != RX_SRC_LOCAL && mp.from != nodeDB->getNodeNum() &&
+            onDemandNeedsAdminKey(t->variant.request.request_type) && !onDemandFromAdmin(mp)) {
+            LOG_INFO("OnDemand: request %u from 0x%08x needs an admin key, refused", t->variant.request.request_type, mp.from);
+            meshtastic_OnDemand refused = meshtastic_OnDemand_init_zero;
+            refused.which_variant = meshtastic_OnDemand_response_tag;
+            refused.variant.response.response_type = meshtastic_OnDemandType_RESPONSE_NOT_AUTHORIZED;
+            sendPacketToRequester(refused, mp);
+            return true; // handled: one short refusal instead of the table
         }
         
         switch(t->variant.request.request_type) 
@@ -133,30 +162,19 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_NODES_ONLINE: {
-                auto packets = createRecentNodeList();
-                for (auto &pkt : packets)
-                {
-                    sendPacketToRequester(*pkt, mp);
-                } 
+                queueReply(encodeAll(createRecentNodeList()), mp);
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_NODES_DIRECT_ONLINE: {
-                auto packets = createSegmentedNodeList(true);
-                for (auto &pkt : packets)
-                {
-                    sendPacketToRequester(*pkt, mp);
-                }
+                queueReply(encodeAll(createSegmentedNodeList(true)), mp);
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_NODES_IGNORED:
             case meshtastic_OnDemandType_REQUEST_NODES_FAVORITE: {
-                auto packets = t->variant.request.request_type == meshtastic_OnDemandType_REQUEST_NODES_IGNORED
-                                   ? createIgnoredNodeList()
-                                   : createFavoriteNodeList();
-                for (auto &pkt : packets)
-                {
-                    sendPacketToRequester(*pkt, mp);
-                }
+                queueReply(encodeAll(t->variant.request.request_type == meshtastic_OnDemandType_REQUEST_NODES_IGNORED
+                                         ? createIgnoredNodeList()
+                                         : createFavoriteNodeList()),
+                           mp);
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_PING: {
@@ -172,11 +190,7 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_ROUTING_TABLE: {
-                auto packets = createSegmentedRoutingTable();
-                for (auto &pkt : packets)
-                {
-                    sendPacketToRequester(*pkt, mp);
-                }
+                queueReply(createSegmentedRoutingTable(), mp);
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_BROADCAST_ASSIST_STATS: {
@@ -891,153 +905,148 @@ void OnDemandModule::sendPacketToRequester(const meshtastic_OnDemand &demand_pac
     }
 }
 
-std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createSegmentedRoutingTable()
+std::vector<std::vector<uint8_t>> OnDemandModule::createSegmentedRoutingTable()
 {
-    std::vector<std::unique_ptr<meshtastic_OnDemand>> packets;
-
-    if (!router)
-        return packets;
-    auto nh = static_cast<NextHopRouter *>(router);
-
-    auto snapshot = nh->getRouteSnapshot(false);
-    int currentIndex = 0;
-    int packetIndex = 1;
-
-    while (currentIndex < (int)snapshot.size())
-    {
-        std::unique_ptr<meshtastic_OnDemand> onDemand(new meshtastic_OnDemand);
-        *onDemand = meshtastic_OnDemand_init_zero;
-
-        onDemand->which_variant = meshtastic_OnDemand_response_tag;
-        onDemand->variant.response.response_type = meshtastic_OnDemandType_RESPONSE_ROUTING_TABLE;
-        onDemand->variant.response.which_response_data = meshtastic_OnDemandResponse_routing_table_tag;
-
-        onDemand->has_packet_index = true;
-        onDemand->has_packet_total = true;
-        onDemand->packet_index = packetIndex;
-
-        meshtastic_RoutingTable &listRef = onDemand->variant.response.response_data.routing_table;
-        listRef.routes_count = 0;
-
-        while (currentIndex < (int)snapshot.size())
-        {
-            const auto &e = snapshot[currentIndex];
+    // fw+ 13711: collect the entries compactly, then pack them with one OnDemand struct reused for every packet. The
+    // old code kept a 1.2 KB struct per packet alive at once, which on nRF52 left too little heap for Bluetooth.
+    std::vector<meshtastic_RoutingTableEntry> entries;
+    const uint32_t now = millis();
+    if (router) {
+        auto nh = static_cast<NextHopRouter *>(router);
+        for (const auto &e : nh->getRouteSnapshot(false)) {
             meshtastic_RoutingTableEntry entry = meshtastic_RoutingTableEntry_init_zero;
             entry.dest = e.dest;
             entry.next_hop = e.next_hop;
             entry.cost = e.aggregated_cost;
             entry.confidence = e.confidence;
             entry.source = meshtastic_RouteSource_ROUTE_SOURCE_DV_ETX;
-            uint32_t now = millis();
             entry.age_secs = (now >= e.lastUpdatedMs) ? (now - e.lastUpdatedMs) / 1000 : 0;
-
-            // capacity guard for nanopb repeated field
-            const size_t cap = sizeof(listRef.routes) / sizeof(listRef.routes[0]);
-            if (listRef.routes_count >= (pb_size_t)cap) {
-                break;
-            }
-            int pos = listRef.routes_count;
-            listRef.routes[pos] = entry;
-            listRef.routes_count++;
-
-            if (!fitsInPacket(*onDemand, MAX_PACKET_SIZE))
-            {
-                listRef.routes_count--;
-                if (listRef.routes_count == 0) {
-                    currentIndex++;
-                }
-                break;
-            }
-            currentIndex++;
+            entries.push_back(entry);
         }
-
-        packets.push_back(std::move(onDemand));
-        packetIndex++;
     }
-
-    // Append legacy NodeDB next-hop entries as separate entries flagged as LEGACY
-    // These reflect raw NodeDB.next_hop values for visibility/debugging
-    std::vector<meshtastic_RoutingTableEntry> legacyEntries;
+    // Raw NodeDB next-hop values, flagged LEGACY, for visibility/debugging
     int totalNodes = nodeDB->getNumMeshNodes();
     for (int i = 0; i < totalNodes; ++i) {
         meshtastic_NodeInfoLite *n = nodeDB->getMeshNodeByIndex(i);
-        if (!n) continue;
-        if (n->num == nodeDB->getNodeNum()) continue;
-        if (n->next_hop == 0) continue;
-
+        if (!n || n->num == nodeDB->getNodeNum() || n->next_hop == 0)
+            continue;
         meshtastic_RoutingTableEntry entry = meshtastic_RoutingTableEntry_init_zero;
         entry.dest = n->num;
         entry.next_hop = n->next_hop;
-        entry.cost = 0.0f;
-        entry.confidence = 0;
-        entry.age_secs = 0;
         entry.source = meshtastic_RouteSource_ROUTE_SOURCE_LEGACY;
-        legacyEntries.push_back(entry);
+        entries.push_back(entry);
     }
 
-    int currentLegacy = 0;
-    while (currentLegacy < (int)legacyEntries.size())
-    {
-        std::unique_ptr<meshtastic_OnDemand> onDemand(new meshtastic_OnDemand);
+    std::unique_ptr<meshtastic_OnDemand> onDemand(new meshtastic_OnDemand);
+    // Fills onDemand with the entries from [from] that fit one packet; returns the index after the last one taken.
+    auto fill = [&](size_t from, uint32_t index, uint32_t total) -> size_t {
         *onDemand = meshtastic_OnDemand_init_zero;
         onDemand->which_variant = meshtastic_OnDemand_response_tag;
         onDemand->variant.response.response_type = meshtastic_OnDemandType_RESPONSE_ROUTING_TABLE;
         onDemand->variant.response.which_response_data = meshtastic_OnDemandResponse_routing_table_tag;
         onDemand->has_packet_index = true;
         onDemand->has_packet_total = true;
-        onDemand->packet_index = packetIndex;
-
-        meshtastic_RoutingTable &listRef = onDemand->variant.response.response_data.routing_table;
-        listRef.routes_count = 0;
-
-        while (currentLegacy < (int)legacyEntries.size())
-        {
-            const auto &e = legacyEntries[currentLegacy];
-            // capacity guard for nanopb repeated field
-            const size_t cap = sizeof(listRef.routes) / sizeof(listRef.routes[0]);
-            if (listRef.routes_count >= (pb_size_t)cap) {
+        onDemand->packet_index = index;
+        onDemand->packet_total = total;
+        meshtastic_RoutingTable &list = onDemand->variant.response.response_data.routing_table;
+        const size_t cap = sizeof(list.routes) / sizeof(list.routes[0]);
+        size_t i = from;
+        while (i < entries.size() && list.routes_count < (pb_size_t)cap) {
+            list.routes[list.routes_count++] = entries[i];
+            if (!fitsInPacket(*onDemand, MAX_PACKET_SIZE)) {
+                list.routes_count--;
+                if (list.routes_count == 0)
+                    i++; // a single entry larger than a packet: skip it rather than loop
                 break;
             }
-            int pos = listRef.routes_count;
-            listRef.routes[pos] = e;
-            listRef.routes_count++;
-
-            if (!fitsInPacket(*onDemand, MAX_PACKET_SIZE))
-            {
-                listRef.routes_count--;
-                if (listRef.routes_count == 0) {
-                    currentLegacy++;
-                }
-                break;
-            }
-            currentLegacy++;
+            i++;
         }
+        return i;
+    };
 
-        packets.push_back(std::move(onDemand));
-        packetIndex++;
+    // First pass finds where each packet starts (127 stands in for the total: same one-byte varint), the second
+    // encodes them with the real total.
+    std::vector<uint16_t> starts;
+    size_t i = 0;
+    do {
+        starts.push_back(i);
+        i = fill(i, starts.size(), 127);
+    } while (i < entries.size());
+
+    std::vector<std::vector<uint8_t>> segments;
+    segments.reserve(starts.size());
+    for (size_t k = 0; k < starts.size(); k++) {
+        fill(starts[k], k + 1, starts.size());
+        segments.push_back(encodeSegment(*onDemand));
     }
+    return segments;
+}
 
-    uint32_t totalPackets = packetIndex - 1;
-    for (auto &pkt : packets)
-    {
-        pkt->packet_total = totalPackets;
+std::vector<uint8_t> OnDemandModule::encodeSegment(const meshtastic_OnDemand &onDemand)
+{
+    uint8_t buffer[meshtastic_Constants_DATA_PAYLOAD_LEN];
+    pb_ostream_t stream = pb_ostream_from_buffer(buffer, sizeof(buffer));
+    if (!pb_encode(&stream, meshtastic_OnDemand_fields, &onDemand))
+        return {};
+    return std::vector<uint8_t>(buffer, buffer + stream.bytes_written);
+}
+
+std::vector<std::vector<uint8_t>> OnDemandModule::encodeAll(std::vector<std::unique_ptr<meshtastic_OnDemand>> &&packets)
+{
+    std::vector<std::vector<uint8_t>> segments;
+    segments.reserve(packets.size());
+    for (auto &pkt : packets) {
+        segments.push_back(encodeSegment(*pkt));
+        pkt.reset(); // free each struct as soon as it is encoded
     }
+    return segments;
+}
 
-    if (packets.empty())
-    {
-        std::unique_ptr<meshtastic_OnDemand> onDemand(new meshtastic_OnDemand);
-        *onDemand = meshtastic_OnDemand_init_zero;
-        onDemand->which_variant = meshtastic_OnDemand_response_tag;
-        onDemand->variant.response.response_type = meshtastic_OnDemandType_RESPONSE_ROUTING_TABLE;
-        onDemand->variant.response.which_response_data = meshtastic_OnDemandResponse_routing_table_tag;
-        onDemand->has_packet_index = true;
-        onDemand->has_packet_total = true;
-        onDemand->packet_index = 1;
-        onDemand->packet_total = 1;
-        packets.push_back(std::move(onDemand));
+void OnDemandModule::queueReply(std::vector<std::vector<uint8_t>> &&segments, const meshtastic_MeshPacket &mp)
+{
+    // A newer list request replaces an unfinished one: the app has given up on the old one by then.
+    pendingReply.segments = std::move(segments);
+    pendingReply.next = 0;
+    pendingReply.toPhone = mp.from == RX_SRC_LOCAL;
+    pendingReply.to = pendingReply.toPhone ? myNodeInfo.my_node_num : mp.from;
+    pendingReply.channel = mp.channel;
+    if (sendNextSegments())
+        setIntervalFromNow(pendingReply.toPhone ? ON_DEMAND_PHONE_PACE_MS : ON_DEMAND_MESH_PACE_MS);
+}
+
+/** Sends what the pacing allows now; true while packets remain. */
+bool OnDemandModule::sendNextSegments()
+{
+    auto &r = pendingReply;
+    // The phone queue holds 8 packets and drops what does not fit, so fill it only when it is empty, a few at a time.
+    int budget = r.toPhone ? (service->isToPhoneQueueEmpty() ? 3 : 0) : 1;
+    while (r.next < r.segments.size() && budget-- > 0) {
+        if (r.segments[r.next].empty() || r.segments[r.next].size() > meshtastic_Constants_DATA_PAYLOAD_LEN) {
+            r.next++;
+            continue;
+        }
+        meshtastic_MeshPacket *p = allocDataPacket();
+        if (!p)
+            break; // packet pool exhausted: try again on the next run
+        std::vector<uint8_t> seg;
+        seg.swap(r.segments[r.next++]); // frees the stored copy once sent
+        memcpy(p->decoded.payload.bytes, seg.data(), seg.size());
+        p->decoded.payload.size = seg.size();
+        p->to = r.to;
+        p->channel = r.channel;
+        p->priority = meshtastic_MeshPacket_Priority_BACKGROUND;
+        if (r.toPhone) {
+            service->sendToPhone(p);
+        } else {
+            p->want_ack = true;
+            service->sendToMesh(p, RX_SRC_LOCAL, false);
+        }
     }
-
-    return packets;
+    if (r.next < r.segments.size())
+        return true;
+    std::vector<std::vector<uint8_t>>().swap(r.segments);
+    r.next = 0;
+    return false;
 }
 
 meshtastic_MeshPacket *OnDemandModule::allocReply()

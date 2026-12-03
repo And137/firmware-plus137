@@ -47,7 +47,7 @@ class OnDemandModule : private concurrency::OSThread, public ProtobufModule<mesh
     std::vector<std::unique_ptr<meshtastic_OnDemand>> packNodeList(const std::vector<meshtastic_NodeEntry> &entries,
                                                                    meshtastic_OnDemandType responseType);
     void fillNodeEntry(const meshtastic_NodeInfoLite *node, meshtastic_NodeEntry &entry);
-    std::vector<std::unique_ptr<meshtastic_OnDemand>> createSegmentedRoutingTable();
+    std::vector<std::vector<uint8_t>> createSegmentedRoutingTable();
     uint32_t sinceLastSeen(const meshtastic_NodeInfoLite *n);
     meshtastic_OnDemand preparePingResponse(const meshtastic_MeshPacket &mp);
     meshtastic_OnDemand prepareRxAvgTimeHistory();
@@ -63,6 +63,20 @@ class OnDemandModule : private concurrency::OSThread, public ProtobufModule<mesh
     meshtastic_OnDemand prepareNoiseFloorHistory();
 
   private:
+    // fw+ 13711: a multi-packet reply waits here encoded (not as 1.2 KB OnDemand structs) and goes out a packet at a
+    // time: to the phone only while its 8-slot queue is empty, to the mesh one per second.
+    struct PendingReply {
+        std::vector<std::vector<uint8_t>> segments;
+        size_t next = 0;
+        NodeNum to = 0;
+        uint8_t channel = 0;
+        bool toPhone = false;
+    } pendingReply;
+    static std::vector<uint8_t> encodeSegment(const meshtastic_OnDemand &onDemand);
+    static std::vector<std::vector<uint8_t>> encodeAll(std::vector<std::unique_ptr<meshtastic_OnDemand>> &&packets);
+    void queueReply(std::vector<std::vector<uint8_t>> &&segments, const meshtastic_MeshPacket &mp);
+    bool sendNextSegments();
+
     uint32_t lastSentToMesh = 0;
     uint32_t lastSentStatsToPhone = 0;
     bool statsHaveBeenSent = false;

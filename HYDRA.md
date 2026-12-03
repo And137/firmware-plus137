@@ -10,6 +10,10 @@ Based on upstream `develop` from 2026-11-02.
 
 ## Change log
 
+### Build 13711 (2026-12-03)
+- OnDemand routing table (`REQUEST_ROUTING_TABLE`) only for admins: another node gets it only when its request arrives PKI-encrypted with a public key from the node's admin keys (`config.security.admin_key`, the same check as remote admin). Other nodes get one short `RESPONSE_NOT_AUTHORIZED` (new `OnDemandType` 34) instead of the table, which takes several packets. The node's own phone always gets the table. The Mesh+ 137 app (from 2.8.5-137.12) shows a key next to the button and explains the refusal.
+- Multi-packet OnDemand answers (routing table, node lists: online, direct, ignored, favorite) go out one packet at a time: to the phone only while its 8-packet queue is empty (three at a time, every 50 ms), to the mesh one packet a second. Before, all packets were built at once (about 1.2 KB of heap each) and queued together; on nRF52 a large routing table could break the Bluetooth link, and packets beyond the phone queue were dropped. The routing table is now packed with one reused buffer.
+
 ### Build 13710 (2026-12-02)
 - `_bleudp` builds: the RecoveryGateway's link may use the phone API while no phone is connected, so the gateway (from `3.1.0-mr10`) can pass the Meshtastic app's TCP connection (port 4403) to the node over Bluetooth. The gateway's first `toRadio` write or `fromRadio` read opens a phone API session for its link; while a phone is connected the gateway's reads are refused with an authorization error. A phone that connects takes the phone API over from the gateway at once (the gateway's session is closed). The UDP bridge on the same link is not affected.
 
