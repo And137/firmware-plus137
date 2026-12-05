@@ -1438,6 +1438,29 @@ void optInDisableTelemetryBroadcast(meshtastic_LocalModuleConfig &mc)
     mc.mqtt.map_report_settings.should_report_location = false;
 }
 
+// fw+: node_mod_admin defaults. Limiters stay off until enabled by the admin. Also installed at boot when the saved
+// moduleConfig has no node_mod_admin (13713: a node flashed over upstream or older firmware without a full erase).
+static void installNodeModAdminDefaults(meshtastic_LocalModuleConfig &mc)
+{
+    mc.has_node_mod_admin = true;
+    mc.node_mod_admin.do_not_send_prv_over_mqtt = true;
+    mc.node_mod_admin.opportunistic_flooding_enabled = true;
+    mc.node_mod_admin.opportunistic_auto = true;
+    mc.node_mod_admin.opportunistic_base_delay_ms = 120;
+    mc.node_mod_admin.opportunistic_hop_delay_ms = 40;
+    mc.node_mod_admin.opportunistic_snr_gain_ms = 10;
+    mc.node_mod_admin.opportunistic_jitter_ms = 60;
+    mc.node_mod_admin.opportunistic_cancel_on_first_hear = false; // off: sparse-network safety
+    mc.node_mod_admin.sniffer_enabled = default_sniffer_enabled;
+    mc.node_mod_admin.auto_responder_enabled = default_autoresponder_enabled;
+    mc.node_mod_admin.auto_redirect_messages = default_autoredirect_messages_enabled;
+    mc.node_mod_admin.local_stats_over_mesh_enabled = default_local_stats_over_mesh_enabled;
+    mc.node_mod_admin.local_stats_extended_over_mesh_enabled = default_local_stats_extended_over_mesh_enabled;
+    mc.node_mod_admin.hydra_udp_rx_copy_enabled = default_hydra_udp_rx_copy_enabled;
+    mc.node_mod_admin.additional_chutil = default_chanutil_user_additional;
+    mc.node_mod_admin.additional_txutil = default_chantxutil_user_additional;
+}
+
 void NodeDB::installDefaultModuleConfig()
 {
     LOG_INFO("Install default ModuleConfig");
@@ -1452,24 +1475,7 @@ void NodeDB::installDefaultModuleConfig()
     moduleConfig.has_telemetry = true;
     moduleConfig.has_external_notification = true;
 
-    // fw+: node_mod_admin defaults. Limiters stay off until enabled by the admin.
-    moduleConfig.has_node_mod_admin = true;
-    moduleConfig.node_mod_admin.do_not_send_prv_over_mqtt = true;
-    moduleConfig.node_mod_admin.opportunistic_flooding_enabled = true;
-    moduleConfig.node_mod_admin.opportunistic_auto = true;
-    moduleConfig.node_mod_admin.opportunistic_base_delay_ms = 120;
-    moduleConfig.node_mod_admin.opportunistic_hop_delay_ms = 40;
-    moduleConfig.node_mod_admin.opportunistic_snr_gain_ms = 10;
-    moduleConfig.node_mod_admin.opportunistic_jitter_ms = 60;
-    moduleConfig.node_mod_admin.opportunistic_cancel_on_first_hear = false; // off: sparse-network safety
-    moduleConfig.node_mod_admin.sniffer_enabled = default_sniffer_enabled;
-    moduleConfig.node_mod_admin.auto_responder_enabled = default_autoresponder_enabled;
-    moduleConfig.node_mod_admin.auto_redirect_messages = default_autoredirect_messages_enabled;
-    moduleConfig.node_mod_admin.local_stats_over_mesh_enabled = default_local_stats_over_mesh_enabled;
-    moduleConfig.node_mod_admin.local_stats_extended_over_mesh_enabled = default_local_stats_extended_over_mesh_enabled;
-    moduleConfig.node_mod_admin.hydra_udp_rx_copy_enabled = default_hydra_udp_rx_copy_enabled;
-    moduleConfig.node_mod_admin.additional_chutil = default_chanutil_user_additional;
-    moduleConfig.node_mod_admin.additional_txutil = default_chantxutil_user_additional;
+    installNodeModAdminDefaults(moduleConfig);
 #if defined(LED_NOTIFICATION) || defined(PCA_LED_NOTIFICATION)
 #define HAS_NOTIFICATION_LED
 #endif
@@ -2916,6 +2922,14 @@ void NodeDB::loadFromDisk()
     // userPrefs and a config already in flash never pass through set_module_config
     MeshBeaconModule::sanitizeConfig(moduleConfig.mesh_beacon);
 #endif
+
+    // fw+ 13713: a saved moduleConfig without node_mod_admin (written by upstream or older firmware) would load every
+    // FW+ switch as off, including "private messages not over MQTT"; install the FW+ defaults once.
+    if (!moduleConfig.has_node_mod_admin) {
+        LOG_INFO("FW+ settings never configured, installing defaults");
+        installNodeModAdminDefaults(moduleConfig);
+        saveToDisk(SEGMENT_MODULECONFIG);
+    }
 
     // Always-on traffic management: a device that has NEVER configured TMM
     // (has_traffic_management false - AdminModule always sets the has_ flag on

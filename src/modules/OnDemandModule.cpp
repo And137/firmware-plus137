@@ -44,12 +44,15 @@ int32_t OnDemandModule::runOnce()
 // fw+ 1374: answer each (requester, request type) at most once per cooldown, so one client cannot load the mesh with
 // repeated statistics requests: 25 s, 55 s for the multi-packet lists (a little under the app cooldowns of 30 / 60 s, so
 // mesh delays never drop an allowed repeat). Requests from our own phone are not limited.
+// fw+ 13713: those times hold only for requests signed with one of our admin keys; anyone else waits three times as
+// long (75 s / 165 s, app 90 s / 180 s).
 // Static table, least recently answered entry replaced: no heap use.
 namespace
 {
 constexpr uint8_t ON_DEMAND_LIMIT_ENTRIES = 16;
 constexpr uint32_t ON_DEMAND_COOLDOWN_MS = 25 * 1000;
 constexpr uint32_t ON_DEMAND_LIST_COOLDOWN_MS = 55 * 1000;
+constexpr uint32_t ON_DEMAND_NON_ADMIN_FACTOR = 3;
 
 struct OnDemandAnswered {
     NodeNum from;
@@ -58,28 +61,29 @@ struct OnDemandAnswered {
 };
 OnDemandAnswered onDemandAnswered[ON_DEMAND_LIMIT_ENTRIES] = {};
 
-uint32_t onDemandCooldownMs(uint32_t type)
+uint32_t onDemandCooldownMs(uint32_t type, bool fromAdmin)
 {
+    const uint32_t factor = fromAdmin ? 1 : ON_DEMAND_NON_ADMIN_FACTOR;
     switch (type) {
     case meshtastic_OnDemandType_REQUEST_NODES_DIRECT_ONLINE:
     case meshtastic_OnDemandType_REQUEST_ROUTING_TABLE:
     case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
     case meshtastic_OnDemandType_REQUEST_NODES_IGNORED:
     case meshtastic_OnDemandType_REQUEST_NODES_FAVORITE:
-        return ON_DEMAND_LIST_COOLDOWN_MS;
+        return ON_DEMAND_LIST_COOLDOWN_MS * factor;
     default:
-        return ON_DEMAND_COOLDOWN_MS;
+        return ON_DEMAND_COOLDOWN_MS * factor;
     }
 }
 
 /** True when [from] got an answer to [type] within its cooldown; otherwise records this answer and returns false. */
-bool onDemandRateLimited(NodeNum from, uint32_t type)
+bool onDemandRateLimited(NodeNum from, uint32_t type, bool fromAdmin)
 {
     const uint32_t now = millis();
     OnDemandAnswered *slot = &onDemandAnswered[0];
     for (auto &entry : onDemandAnswered) {
         if (entry.from == from && entry.type == type) {
-            if (now - entry.atMs < onDemandCooldownMs(type)) {
+            if (now - entry.atMs < onDemandCooldownMs(type, fromAdmin)) {
                 return true;
             }
             slot = &entry;
@@ -96,10 +100,19 @@ bool onDemandRateLimited(NodeNum from, uint32_t type)
 /**
  * fw+ 13711: the routing table goes out in several packets, so another node gets it only when its request came
  * PKI-encrypted with a key from our admin keys, as for remote admin. Our own phone always gets it.
+ * fw+ 13713: the same for routing errors, the packet exchange log and Broadcast Assist stats.
  */
 bool onDemandNeedsAdminKey(uint32_t type)
 {
-    return type == meshtastic_OnDemandType_REQUEST_ROUTING_TABLE;
+    switch (type) {
+    case meshtastic_OnDemandType_REQUEST_ROUTING_TABLE:
+    case meshtastic_OnDemandType_REQUEST_ROUTING_ERRORS:
+    case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
+    case meshtastic_OnDemandType_REQUEST_BROADCAST_ASSIST_STATS:
+        return true;
+    default:
+        return false;
+    }
 }
 
 bool onDemandFromAdmin(const meshtastic_MeshPacket &mp)
@@ -116,19 +129,20 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
         if (mp.from != RX_SRC_LOCAL && mp.to != nodeDB->getNodeNum()) {
             return false; // not our request; let it route
         }
-        if (mp.from != RX_SRC_LOCAL && mp.from != nodeDB->getNodeNum() &&
-            onDemandRateLimited(mp.from, t->variant.request.request_type)) {
+        const bool remote = mp.from != RX_SRC_LOCAL && mp.from != nodeDB->getNodeNum();
+        const bool fromAdmin = onDemandFromAdmin(mp);
+        if (remote && onDemandRateLimited(mp.from, t->variant.request.request_type, fromAdmin)) {
             LOG_DEBUG("OnDemand: request %u from 0x%08x within cooldown, not answered", t->variant.request.request_type, mp.from);
             return true; // handled: no answer
         }
-        if (mp.from != RX_SRC_LOCAL && mp.from != nodeDB->getNodeNum() &&
-            onDemandNeedsAdminKey(t->variant.request.request_type) && !onDemandFromAdmin(mp)) {
+        if (remote && onDemandNeedsAdminKey(t->variant.request.request_type) && !fromAdmin) {
             LOG_INFO("OnDemand: request %u from 0x%08x needs an admin key, refused", t->variant.request.request_type, mp.from);
             meshtastic_OnDemand refused = meshtastic_OnDemand_init_zero;
             refused.which_variant = meshtastic_OnDemand_response_tag;
             refused.variant.response.response_type = meshtastic_OnDemandType_RESPONSE_NOT_AUTHORIZED;
+            refused.variant.response.refused_request = t->variant.request.request_type;
             sendPacketToRequester(refused, mp);
-            return true; // handled: one short refusal instead of the table
+            return true; // handled: one short refusal instead of the answer
         }
         
         switch(t->variant.request.request_type) 

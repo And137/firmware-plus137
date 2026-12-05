@@ -48,7 +48,7 @@ typedef enum _meshtastic_OnDemandType {
     meshtastic_OnDemandType_RESPONSE_NODES_IGNORED = 31,
     meshtastic_OnDemandType_REQUEST_NODES_FAVORITE = 32,
     meshtastic_OnDemandType_RESPONSE_NODES_FAVORITE = 33,
-    /* fw+ 13711: the request needs the requester's key in our admin keys (routing table), not answered */
+    /* fw+ 13711: the request needs the requester's key in our admin keys (routing table; from 13713 also routing errors, packet log, Broadcast Assist), not answered */
     meshtastic_OnDemandType_RESPONSE_NOT_AUTHORIZED = 34
 } meshtastic_OnDemandType;
 
@@ -310,6 +310,8 @@ typedef struct _meshtastic_OnDemandResponse {
         /* fw+ Broadcast Assist stats response */
         meshtastic_BroadcastAssistStats broadcast_assist_stats;
     } response_data;
+    /* fw+ 13713: with RESPONSE_NOT_AUTHORIZED, the request type that was refused */
+    meshtastic_OnDemandType refused_request;
 } meshtastic_OnDemandResponse;
 
 typedef struct _meshtastic_OnDemand {
@@ -356,6 +358,7 @@ extern "C" {
 #define meshtastic_OnDemandRequest_request_type_ENUMTYPE meshtastic_OnDemandType
 
 #define meshtastic_OnDemandResponse_response_type_ENUMTYPE meshtastic_OnDemandType
+#define meshtastic_OnDemandResponse_refused_request_ENUMTYPE meshtastic_OnDemandType
 
 
 #define meshtastic_RoutingTableEntry_source_ENUMTYPE meshtastic_RouteSource
@@ -381,7 +384,7 @@ extern "C" {
 #define meshtastic_NodesList_init_default        {0, {meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default}}
 #define meshtastic_Ping_init_default             {false, 0, false, 0}
 #define meshtastic_OnDemandRequest_init_default  {_meshtastic_OnDemandType_MIN}
-#define meshtastic_OnDemandResponse_init_default {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_default}}
+#define meshtastic_OnDemandResponse_init_default {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_default}, _meshtastic_OnDemandType_MIN}
 #define meshtastic_OnDemand_init_default         {false, 0, false, 0, 0, {meshtastic_OnDemandRequest_init_default}}
 #define meshtastic_RoutingTableEntry_init_default {0, 0, 0, 0, 0, _meshtastic_RouteSource_MIN, 0}
 #define meshtastic_RoutingTable_init_default     {0, {meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default}}
@@ -403,7 +406,7 @@ extern "C" {
 #define meshtastic_NodesList_init_zero           {0, {meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero}}
 #define meshtastic_Ping_init_zero                {false, 0, false, 0}
 #define meshtastic_OnDemandRequest_init_zero     {_meshtastic_OnDemandType_MIN}
-#define meshtastic_OnDemandResponse_init_zero    {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_zero}}
+#define meshtastic_OnDemandResponse_init_zero    {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_zero}, _meshtastic_OnDemandType_MIN}
 #define meshtastic_OnDemand_init_zero            {false, 0, false, 0, 0, {meshtastic_OnDemandRequest_init_zero}}
 #define meshtastic_RoutingTableEntry_init_zero   {0, 0, 0, 0, 0, _meshtastic_RouteSource_MIN, 0}
 #define meshtastic_RoutingTable_init_zero        {0, {meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero}}
@@ -517,6 +520,7 @@ extern "C" {
 #define meshtastic_OnDemandResponse_routing_table_tag 12
 #define meshtastic_OnDemandResponse_noise_floor_history_tag 13
 #define meshtastic_OnDemandResponse_broadcast_assist_stats_tag 14
+#define meshtastic_OnDemandResponse_refused_request_tag 15
 #define meshtastic_OnDemand_packet_index_tag     1
 #define meshtastic_OnDemand_packet_total_tag     2
 #define meshtastic_OnDemand_request_tag          3
@@ -681,7 +685,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,fw_plus_version,response_data.
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,routing_errors,response_data.routing_errors),  11) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,routing_table,response_data.routing_table),  12) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,noise_floor_history,response_data.noise_floor_history),  13) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,broadcast_assist_stats,response_data.broadcast_assist_stats),  14)
+X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,broadcast_assist_stats,response_data.broadcast_assist_stats),  14) \
+X(a, STATIC,   SINGULAR, UENUM,    refused_request,  15)
 #define meshtastic_OnDemandResponse_CALLBACK NULL
 #define meshtastic_OnDemandResponse_DEFAULT NULL
 #define meshtastic_OnDemandResponse_response_data_rx_packet_history_MSGTYPE meshtastic_RxPacketHistory
@@ -802,8 +807,8 @@ extern const pb_msgdesc_t meshtastic_NoiseFloorHistory_msg;
 #define meshtastic_NodesList_size                1030
 #define meshtastic_NoiseFloorHistory_size        90
 #define meshtastic_OnDemandRequest_size          2
-#define meshtastic_OnDemandResponse_size         1035
-#define meshtastic_OnDemand_size                 1044
+#define meshtastic_OnDemandResponse_size         1037
+#define meshtastic_OnDemand_size                 1046
 #define meshtastic_Ping_size                     16
 #define meshtastic_PortCounterEntry_size         12
 #define meshtastic_PortCountersHistory_size      280
