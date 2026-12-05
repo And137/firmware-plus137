@@ -123,27 +123,7 @@ Values marked `USERPREFS_*` are applied on the first boot after a clean flash or
 
 ## Change log
 
-Full change log: [HYDRA.md](HYDRA.md).
-
-- **Build 1375 (2026-11-23):** ShortSlow is the default modem preset after a clean flash or factory reset, and
-  the default MQTT server is `loranet.pl` (root `msh/PL`, encryption on, no login; MQTT stays off until enabled); new
-  builds for T-Beam, T-LoRa V2.1-1.6, T-Beam S3 Core, Heltec Wireless Paper, Station G2, T-Deck, T-Echo, T114, T096, T1000-E, MeshPocket 5000 / 10000 InkHUD, RAK Killer v2, RP2040-LoRa, Pico W and Linux (`meshtasticd`,
-  x86_64 / arm64); the new ESP32 boards carry the OTA loader (`-ota` / `-noota`). Heltec V4: low-battery sleep at
-  about 20 % (~3.4 V) instead of the empty point, and a timed wake-up after Power -> Super deep sleep duration, so the
-  node comes back once it is charged again (patch by [rpc](https://github.com/rpce)).
-  Heltec WSL V3: GPIO35 (the LED) gets a 1 ms pulse every second for an external watchdog, whatever the charge state
-  (the LED heartbeat stopped while charging, and the watchdog reset the board); the LED no longer shows charging.
-  OnDemand "Nodes list (10 recent active)" really returns up to 10 nodes (one packet held only 3-4; the list now
-  continues in 2-3 packets).
-- **Build 1374 (2026-11-20):** zero-hop between routers (NodeModAdmin `zero_hop_routers`, off by default; a router relaying a router's packet keeps the hop limit while channel utilization is below `zero_hop_max_chutil`, default 25 %, optionally only for directly heard relays), OnDemand answers each requester and request type at most once per 25 s (55 s for multi-packet lists; our own phone is not limited), OTA loader for the ESP32-S3 boards (`-ota` / `-noota` images), Polish characters on the OLED (Heltec V3 / V4, RAK4631), new build for RAK4631 (`Rak`).
-- **Build 1373 (2026-11-18):** OnDemand node list limited to the 10 most recently heard nodes in one packet (direct neighbours list unchanged), release builds in GitHub Actions, new builds for Heltec V3 (`He3`) and Heltec V4 (`He4`).
-- **Build 1372 (2026-11-18):** new build for Heltec WSL V3 (`HeW`), board suffixes in the version (`Hy`, `HyR`, `HyP`, `HyPR`, `nF`, `Xn`, `Xs`), OnDemand noise floor history (10 averages of 20 samples, request type 26).
-- **Build 1371 (2026-11-17):** new numbering `2.8.3.137<build>`, compatibility with the new FW+ app (`wifi_power` / `bt_power` moved to fields 200/201, Broadcast Assist over admin), BLE kept up on routers, new builds for nRF52 Pro-micro, Xiao nRF52840 Kit and Xiao ESP32-S3; board suffixes (`Hy`, `nF`, `Xn`, `Xs`) start with build 1372.
-- **Build 40 (2026-11-16):** Bluetooth crash fix (full newlib), atomic NodeDB save, `hydra_psram` environment, no user button on GPIO39.
-- **Build 39 (2026-11-15):** shared `[hydra_userprefs]`, bundled OTA loader, admin keys in base64, version `2.8.3.39P/PR`, traceroute limit 10 s, Bluetooth stability fixes.
-- **Build 38 (2026-11-07):** NodeMod, SignalReply, noise floor in OnDemand, `wifi_power` / `bt_power` LoRa fields, admin origin gate.
-- **Builds 30-37 (2026-11-06):** Store & Forward off by default, PSRAM variant on Freenove WROVER, opportunistic flooding, NodeModAdmin in the config dump.
-- **Builds 2-8 (2026-11-05):** FW+ port (airtime windows, CPU sampler, port counters, telemetry, admin), `local_stats` chain, limiters.
+What changed in each build: [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 

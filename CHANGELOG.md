@@ -1,49 +1,43 @@
-# firmware+ for Meshtastic devices (Meshtastic develop 2.8.3)
+# FW+137 change log
 
-Fork of the Meshtastic firmware `develop` branch with the FW+ additions, for Meshtastic devices in any role.
-Build environments: `hydra`, `hydra_psram` (standard E22, ESP32-WROVER with PSRAM), `hydraE22P` (no PSRAM), `hydraE22P_psram` (Freenove ESP32-WROVER, up to 1000 nodes), `nrf52_promicro_diy_tcxo` (nRF52840 Pro-micro DIY), `seeed_xiao_nrf52840_kit`, `seeed-xiao-s3`, `heltec-wsl-v3`, `heltec-v3`, `heltec-v4`, `rak4631` and, from build 1375, `tbeam`, `tlora-v2-1-1_6`, `tbeam-s3-core`, `heltec-wireless-paper`, `station-g2`, `t-deck`, `t-echo`, `heltec-mesh-node-t114`, `heltec-mesh-node-t096`, `tracker-t1000-e`, `heltec-mesh-pocket-5000-inkhud`, `heltec-mesh-pocket-10000-inkhud`, `rak_killer_v2`, `rp2040-lora`, `picow` and `native` (Linux).
+Changes per build of FW+137 (firmware-plus137), newest first. Boards, version string, flashing and the Hydra
+configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
+`2.8.3.137<build>`.
 
-Main additions over upstream: node statistics on demand (OnDemand), telemetry and position limiters,
-opportunistic flooding, NodeMod / SignalReply, Wi-Fi and Bluetooth TX power settings, and extra
-diagnostics (channel utilization, flash and heap counters, relay and duplicate counters).
-Based on upstream `develop` from 2026-11-02.
-
-## Change log
-
-### Build 13712 (2026-12-05)
+## Build 13712 (2026-12-05)
 - Backup next hop: when a node learns a new next hop for a destination, the previous one (unless it had already failed out) is kept as a backup. When a directed delivery stays un-ACKed up to the final retry, the node sends once more via the backup and makes it the next hop; only if that also stays un-ACKed does it flood, as before. The backup is used only while its last byte names exactly one reachable direct neighbor, and once per route.
 - OnDemand routing table: one entry per node (it used to list every node twice, as DV-ETX and as Legacy, so the answer took twice as many packets). The age is the time since the route was learned or last confirmed by an ACK (since the destination was last heard for routes learned before a reboot); it was always 0. The entry carries the backup next hop (new `RoutingTableEntry` field 7) and no longer sends `source`. Cost stays 0: this firmware has no DV-ETX cost. The Mesh+ 137 app (from 2.8.5-137.18) shows a Backup column instead of Source.
 - `RoutingTable.routes` max_count 40 -> 20 (a packet holds about 13 entries), so the OnDemand buffer is smaller.
 
-### Build 13711 (2026-12-03)
+## Build 13711 (2026-12-03)
 - OnDemand routing table (`REQUEST_ROUTING_TABLE`) only for admins: another node gets it only when its request arrives PKI-encrypted with a public key from the node's admin keys (`config.security.admin_key`, the same check as remote admin). Other nodes get one short `RESPONSE_NOT_AUTHORIZED` (new `OnDemandType` 34) instead of the table, which takes several packets. The node's own phone always gets the table. The Mesh+ 137 app (from 2.8.5-137.12) shows a key next to the button and explains the refusal.
 - Multi-packet OnDemand answers (routing table, node lists: online, direct, ignored, favorite) go out one packet at a time: to the phone only while its 8-packet queue is empty (three at a time, every 50 ms), to the mesh one packet a second. Before, all packets were built at once (about 1.2 KB of heap each) and queued together; on nRF52 a large routing table could break the Bluetooth link, and packets beyond the phone queue were dropped. The routing table is now packed with one reused buffer.
 
-### Build 13710 (2026-12-02)
+## Build 13710 (2026-12-02)
 - `_bleudp` builds: the RecoveryGateway's link may use the phone API while no phone is connected, so the gateway (from `3.1.0-mr10`) can pass the Meshtastic app's TCP connection (port 4403) to the node over Bluetooth. The gateway's first `toRadio` write or `fromRadio` read opens a phone API session for its link; while a phone is connected the gateway's reads are refused with an authorization error. A phone that connects takes the phone API over from the gateway at once (the gateway's session is closed). The UDP bridge on the same link is not affected.
 
-### Build 1379 (2026-12-02)
+## Build 1379 (2026-12-02)
 - `_bleudp` builds: a phone can connect over Bluetooth while the RecoveryGateway is connected. With the bridge on, Bluefruit starts with two peripheral links (`Bluefruit.begin(2, 0)`), and new linker scripts `nrf52840_s140_v6_2links.ld` / `nrf52840_s140_v7_2links.ld` move the application RAM to `0x20006000` for the larger SoftDevice configuration (about 6 KB less heap). With the bridge off the node keeps one link.
 - The gateway's link is recognised by its device name "Mesh gateway" (read again up to three times if the first read comes back empty) or by its subscription to the bridge characteristic, and is kept out of the phone API: `toRadio` writes and `fromRadio` reads from it are ignored, and `fromNum` and log notifications go only to the phone's link. One phone at a time; a second named phone is disconnected.
 - Advertising goes on while one link is free: it restarts after the first connection and after either link drops, since Bluefruit restarts it by itself only when no link is left.
 
-### Build 1378 (2026-12-01)
+## Build 1378 (2026-12-01)
 - Bluetooth -> UDP bridge for nRF52 nodes (`src/platform/nrf52/BleUdpBridge.*`, build flag `FWPLUS_BLE_UDP_BRIDGE`), in four new builds: `nrf52_promicro_diy_tcxo_bleudp` (`BnF`), `rak4631_bleudp` (`BRak`), `seeed_xiao_nrf52840_kit_bleudp` (`BXn`) and `rak_killer_v2_bleudp` (`BRK2`). An nRF52 node has no IP stack; in these builds it offers a second Bluetooth service (`b1e5f000-1377-4f2a-8c3d-6d6573682b37`: `...f001` written by the gateway, `...f002` notified by the node) carrying the same frames an ESP32 node sends and receives over UDP multicast: the encoded, still encrypted `MeshPacket`, split into fragments with a one-byte header (first / last / 6-bit sequence). The BLE image of [RecoveryGateway](https://github.com/And137/RecoveryGateway) (from `3.1.0-mr9`) connects as a central and puts the frames on the gateway's UDP multicast groups and its relay to other gateways.
 - For the router the bridge frames are UDP frames (`TRANSPORT_MULTICAST_UDP`, same checks as `UdpMulticastHandler`: encrypted only, no spoofed local origin, sane hop counts); outgoing frames are taken in `Router::send()` next to `udpHandler->onSend()`.
 - The bridge follows the network config's UDP switch (`network.enabled_protocols` `UDP_BROADCAST`, off by default), as UDP does on an ESP32 node. Off, the service is not registered at all and the gateway skips the node. Set it from the Mesh+ 137 app (Settings -> Bluetooth -> UDP over Bluetooth gateway) or with `meshtastic --set network.enabled_protocols 1`; saving restarts the node.
 - Pairing follows the mesh service: fixed PIN (the gateway types it) or no PIN. While the gateway is connected, a phone cannot connect to that node over Bluetooth (from build 1379 it can).
 
-### Build 1377 (2026-11-30)
+## Build 1377 (2026-11-30)
 - Flood guard (`src/mesh/FloodGuard.*`, adapted from `NodeRateLimiter` by [duraseb](https://github.com/duraseb/meshtastic_firmware), GPL-3.0): each node's own unique packets are counted per window in three buckets - text, routing + traceroute, everything else (including frames on channels this node cannot decrypt). A node over a limit is treated as ignored for a penalty time: `Router::perhapsHandleReceived()` drops its packets, so they are neither relayed nor handled, and the packet that crossed the limit is cancelled in `dispatchReceived()`. Defaults: 60 s window, 20 texts, 10 routing, 12 other; the first penalty is 5 min and each repeat within 6 h doubles it, up to 60 min. Favorites, the node itself and its phone are never limited. 16-entry static table, no heap.
 - On by default, also on nodes that keep their settings: new NodeModAdmin fields `flood_guard_disabled` (50), `flood_guard_window_secs` (51), `flood_guard_text_limit` (52), `flood_guard_routing_limit` (53), `flood_guard_other_limit` (54), `flood_guard_penalty_mins` (55); 0 = default. Set from the Mesh+ 137 app (FW+ Configuration -> Flood guard).
 - OnDemand `REQUEST_NODES_IGNORED` (30, answer 31) lists the flood guard penalties (seconds left, strikes) and the nodes ignored in NodeDB or `lora.ignore_incoming`; `REQUEST_NODES_FAVORITE` (32, answer 33) lists favorites. Up to 20 nodes, over as many packets as needed, 55 s cooldown per requester. New `NodeEntry` fields `flood_penalty_secs` (10), `flood_strikes` (11), `manually_ignored` (12); `NodeStats` adds `flood_guard_active` (41) and `flood_guard_dropped` (42).
 - Admin command `fwplus_reset_routing_table` (AdminMessage field 137): forgets every learned next hop (NodeDB `next_hop` and the RAM route health) and saves the NodeDB, without a reboot. Sent from the Mesh+ 137 app (Settings -> Administration -> Reset routing table).
 
-### Build 1376 (2026-11-28)
+## Build 1376 (2026-11-28)
 - Local stats over the mesh are off by default: NodeModAdmin `local_stats_over_mesh_enabled` and `local_stats_extended_over_mesh_enabled` default to false (airtime), and the send cycle shared by both is once per hour instead of every 5 minutes (`sendLocalStatsExtendedIntervalMs`). Nodes that saved the old settings keep them.
 - Hydra RX copies on UDP port 4404 (every LoRa reception to the RPi collector) are off by default: new NodeModAdmin field `hydra_udp_rx_copy_enabled` (49) gates `udpHandler->sendRxCopy()` in `Router::perhapsHandleReceived()`. It still needs UDP broadcast in `network.enabled_protocols`. Set from the Mesh+ 137 app (FW+ Configuration → General). After the upgrade, RX copies stop until the switch is turned on.
 
-### Build 1375 (2026-11-23)
+## Build 1375 (2026-11-23)
 - ShortSlow is the default modem preset after a clean flash or factory reset (`USERPREFS_LORACONFIG_MODEM_PRESET` in `userPrefs.jsonc`).
 - Default MQTT server `loranet.pl`: root `msh/PL`, encryption on, TLS off, no login (`USERPREFS_MQTT_*`). MQTT itself stays off until enabled.
 - OnDemand "Nodes list (10 recent active)" really returns up to 10 nodes: one 190-byte packet held only 3-4 entries, so the list now continues in further packets (`packet_index` / `packet_total`).
@@ -52,24 +46,24 @@ Based on upstream `develop` from 2026-11-02.
 - New builds: `tbeam` (`Tb`), `tlora-v2-1-1_6` (`TL16`), `tbeam-s3-core` (`TbS3`), `heltec-wireless-paper` (`HeWP`), `station-g2` (`SG2`), `t-deck` (`TD`) - all six with the OTA loader -, `t-echo` (`TE`), `heltec-mesh-node-t114` (`T114`), `heltec-mesh-node-t096` (`T96`), `tracker-t1000-e` (`T1k`), `heltec-mesh-pocket-5000-inkhud` (`MP5`), `heltec-mesh-pocket-10000-inkhud` (`MP10`), `rak_killer_v2` (`RK2`, new variant from musznik/firmware, PRIVATE_HW), `rp2040-lora` (`R24`), `picow` (`PiW`) and `native` (`Lx`, meshtasticd for Linux x86_64 / arm64, built in Debian 12).
 - Description: firmware+ for Meshtastic devices in any role, not only routers.
 
-### Build 1374 (2026-11-20)
+## Build 1374 (2026-11-20)
 - Zero-hop between routers: new NodeModAdmin fields `zero_hop_routers` (46, off by default), `zero_hop_max_chutil` (47, percent, 0 = 25) and `zero_hop_direct_only` (48). When on, `Router::shouldDecrementHopLimit()` keeps the hop limit for a packet relayed by any router-role node (ROUTER, ROUTER_LATE, CLIENT_BASE) that the relay byte resolves to unambiguously, without the favorites list, as long as channel utilization is below the threshold; with `zero_hop_direct_only` only for relays heard directly. The first hop always decrements, as before. Set from the Mesh+ 137 app (FW+ Configuration → Zero-hop between routers).
 - OnDemand rate limit: each requester gets at most one answer per request type every 25 s (55 s for `REQUEST_NODES_DIRECT_ONLINE`, `REQUEST_ROUTING_TABLE` and `REQUEST_PACKET_EXCHANGE_HISTORY`); repeats are dropped without an answer. Requests from the node's own phone are not limited. Static 16-entry table, no heap use.
 - ESP32-S3 boards (`heltec-v3`, `heltec-v4`, `heltec-wsl-v3`, `seeed-xiao-s3`) bundle the Meshtastic OTA loader in `ota_1`; releases carry `-ota` / `-noota` factory images as for Hydra (the pack script reads the `ota_1` offset from the partition table).
 - Polish characters on the OLED (`OLED_PL=1`) for Heltec V3, Heltec V4 and RAK4631.
 - New build: `rak4631` (RAK WisBlock 4631, suffix `Rak`).
 
-### Build 1373 (2026-11-18)
+## Build 1373 (2026-11-18)
 - New builds: `heltec-v3` (Heltec WiFi LoRa 32 V3, `He3`) and `heltec-v4` (Heltec WiFi LoRa 32 V4, `He4`), added to the 1373 release afterwards (built from the tagged commit).
 - OnDemand `REQUEST_NODES_ONLINE` now answers with the 10 most recently heard nodes (within the last 2 hours, never the node itself), newest first, in a single packet (`packet_total` = 1). Before, every request sent all nodes heard in 2 hours as a series of packets, which loaded a large mesh. Request and response types are unchanged, so older apps still work; the Mesh+ 137 app labels the button "Nodes list (10 recent active)". `REQUEST_NODES_DIRECT_ONLINE` (direct neighbours) keeps the full segmented list.
 - Release builds run in GitHub Actions (`.github/workflows/fwplus_release.yml`): every release env in parallel, then `bin/fwplus_pack_release.py` checks the version in each image, packs the Hydra `-ota` / `-noota` images and writes `SHA256SUMS.txt`, and a draft release is created. The inherited upstream workflows are disabled in this repository.
 
-### Build 1372 (2026-11-18)
+## Build 1372 (2026-11-18)
 - New build: `heltec-wsl-v3` (Heltec Wireless Stick Lite V3).
 - Version suffix names the board: `2.8.3.1372Hy` / `HyR` / `HyP` / `HyPR` (Hydra), `nF` (Pro-micro), `Xn` (Xiao nRF52840), `Xs` (Xiao ESP32-S3), `HeW` (Heltec WSL V3). `He3` (Heltec V3) and `He4` (Heltec V4) are reserved for upcoming builds.
 - OnDemand noise floor history: `REQUEST_NOISE_FLOOR_HISTORY` (26) returns `NoiseFloorHistory` (`OnDemandResponse` field 13) with up to 10 averages of 20 consecutive RSSI samples, newest first, each with its age in seconds. Types 26/27 and field 13 are taken over from the dropped DTN overlay. The current value stays in `NodeStats.noise_floor`.
 
-### Build 1371 (2026-11-17)
+## Build 1371 (2026-11-17)
 - New builds: `nrf52_promicro_diy_tcxo` (nRF52840 Pro-micro DIY), `seeed_xiao_nrf52840_kit` and `seeed-xiao-s3`. From build 1372 version suffixes are `Hy` / `HyP` / `HyR` / `HyPR` (Hydra), `nF`, `Xn` and `Xs`. OnDemand node stats and extended local stats report filesystem usage on nRF52 (littlefs block count); before, nRF52 builds did not compile.
 - New numbering: version `2.8.3.137<build><suffix>` and FW+ version `137<build>`, counter restarted at 1 (`2.8.3.1371PR`, FW+ version 1371).
 - `LoRaConfig.wifi_power` / `bt_power` renumbered 108/109 -> 200/201: field 108 collides with upstream `LoRaConfig.transparent_mode`, which current Meshtastic apps decode as a bool. Saved values from earlier builds reset to defaults once.
@@ -77,7 +71,7 @@ Based on upstream `develop` from 2026-11-02.
 - The connect-time config dump now also carries NodeMod and Broadcast Assist, so clients show the real values without a separate request.
 - ROUTER / ROUTER_LATE (and `is_power_saving`) no longer light-sleep while a BLE client is connected: the DARK -> LS timer used to fire on a connected but quiet phone, and the 30 s sleep dropped the link. The node now returns to DARK instead and sleeps after the client disconnects.
 
-### Build 40 (2026-11-16)
+## Build 40 (2026-11-16)
 - Bluetooth crash fix: newlib-nano (`--specs=nano.specs`) linked `memcpy`/`memset`/`memmove` into flash; the classic-ESP32 Bluetooth controller interrupt called them during flash writes and panicked (`Cache error`, `ld_acl.c` / `ea.c` asserts) or broke the write (`Readback failed`). Hydra builds now link the full newlib (`newlib_nano = no`) and drop the IRAM memcpy/memset wrappers.
 - NimBLE host task back on the default core 0.
 - NodeDB: `nodes.proto` saved atomically (`HYDRA_NODEDB_ATOMIC_SAVE`); routine saves held while a phone is connected over BLE, at most 30 min (`HYDRA_NODEDB_DEFER_WHILE_BLE`).
@@ -86,7 +80,7 @@ Based on upstream `develop` from 2026-11-02.
 - PSRAM environments: `CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768`, `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384`, Bluetooth controller HLI off, 256-byte flash write chunks.
 - OnDemand node stats no longer crash when the radio is missing.
 
-### Build 39 (2026-11-15)
+## Build 39 (2026-11-15)
 - Configuration: all Hydra settings in `[hydra_userprefs]` (`variants/esp32/diy/hydra/platformio.ini`), shared by every Hydra environment.
 - Initial values: node name, role (router roles allowed via `USERPREFS_ALLOW_ROUTER_ROLES`), LoRa TX power 2 dBm, fixed position, Wi-Fi, Wi-Fi TX power.
 - `custom_ota_loader`: Meshtastic OTA loader `mt-esp32-ota.bin` bundled at 0x260000 in `factory.bin` and upload.
@@ -96,21 +90,21 @@ Based on upstream `develop` from 2026-11-02.
 - Version string `2.8.3.<build>` with suffix `P` (E22P), `R` (PSRAM), `PR` (both).
 - Bluetooth: settings saved before Bluetooth is disabled (a NimBLE teardown panic can no longer lose them); no-reboot module configs (NodeMod) keep Bluetooth on; advertising restarts after a disconnect during config download.
 
-### Build 38 (2026-11-07)
+## Build 38 (2026-11-07)
 - NodeMod, SignalReply, noise floor field in OnDemand.
 - New LoRa config fields `wifi_power` (108) and `bt_power` (109), exposed in CLI and firmware.
 - Admin origin gate (from upstream): admin messages with `from=0` accepted only from local clients.
 
-### Builds 30-37 (2026-11-06)
+## Builds 30-37 (2026-11-06)
 - Store & Forward off by default; byte counters; quieter UDP relay log.
 - PSRAM variant on the Freenove WROVER board; build labels `vNN` and `vNNp` (replaced in build 39).
 - Opportunistic flooding (ported from the fork).
 - NodeModAdmin included in the config dump (build hdev-v3).
 
-### Builds 2-8 (2026-11-05)
+## Builds 2-8 (2026-11-05)
 - FW+ port: airtime windows, CPU sampler, port counters, telemetry, admin.
 - `local_stats` chain, `local_stats_extended` (used and total flash on ESP32), RX history, limiters.
 - Develop build numbering.
 
-### Submodule `protobufs` (commit 777faea)
+## Submodule `protobufs` (commit 777faea)
 - `LoRaConfig.wifi_power = 200`, `LoRaConfig.bt_power = 201` (108/109 until the Unreleased entry), `NodeStats.noise_floor = 40`, and NodeStats counters.
