@@ -10,6 +10,11 @@ Based on upstream `develop` from 2026-11-02.
 
 ## Change log
 
+### Build 13712 (2026-12-05)
+- Backup next hop: when a node learns a new next hop for a destination, the previous one (unless it had already failed out) is kept as a backup. When a directed delivery stays un-ACKed up to the final retry, the node sends once more via the backup and makes it the next hop; only if that also stays un-ACKed does it flood, as before. The backup is used only while its last byte names exactly one reachable direct neighbor, and once per route.
+- OnDemand routing table: one entry per node (it used to list every node twice, as DV-ETX and as Legacy, so the answer took twice as many packets). The age is the time since the route was learned or last confirmed by an ACK (since the destination was last heard for routes learned before a reboot); it was always 0. The entry carries the backup next hop (new `RoutingTableEntry` field 7) and no longer sends `source`. Cost stays 0: this firmware has no DV-ETX cost. The Mesh+ 137 app (from 2.8.5-137.18) shows a Backup column instead of Source.
+- `RoutingTable.routes` max_count 40 -> 20 (a packet holds about 13 entries), so the OnDemand buffer is smaller.
+
 ### Build 13711 (2026-12-03)
 - OnDemand routing table (`REQUEST_ROUTING_TABLE`) only for admins: another node gets it only when its request arrives PKI-encrypted with a public key from the node's admin keys (`config.security.admin_key`, the same check as remote admin). Other nodes get one short `RESPONSE_NOT_AUTHORIZED` (new `OnDemandType` 34) instead of the table, which takes several packets. The node's own phone always gets the table. The Mesh+ 137 app (from 2.8.5-137.12) shows a key next to the button and explains the refusal.
 - Multi-packet OnDemand answers (routing table, node lists: online, direct, ignored, favorite) go out one packet at a time: to the phone only while its 8-packet queue is empty (three at a time, every 50 ms), to the mesh one packet a second. Before, all packets were built at once (about 1.2 KB of heap each) and queued together; on nRF52 a large routing table could break the Bluetooth link, and packets beyond the phone queue were dropped. The routing table is now packed with one reused buffer.

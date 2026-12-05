@@ -909,32 +909,20 @@ std::vector<std::vector<uint8_t>> OnDemandModule::createSegmentedRoutingTable()
 {
     // fw+ 13711: collect the entries compactly, then pack them with one OnDemand struct reused for every packet. The
     // old code kept a 1.2 KB struct per packet alive at once, which on nRF52 left too little heap for Bluetooth.
+    // fw+ 13712: one entry per node with a next hop (develop has no DV-ETX table, so no cost and no source). The old
+    // code listed every node twice, as DV-ETX and as LEGACY, with an age that was always 0.
     std::vector<meshtastic_RoutingTableEntry> entries;
-    const uint32_t now = millis();
     if (router) {
         auto nh = static_cast<NextHopRouter *>(router);
-        for (const auto &e : nh->getRouteSnapshot(false)) {
+        for (const auto &e : nh->getRouteSnapshot()) {
             meshtastic_RoutingTableEntry entry = meshtastic_RoutingTableEntry_init_zero;
             entry.dest = e.dest;
             entry.next_hop = e.next_hop;
-            entry.cost = e.aggregated_cost;
-            entry.confidence = e.confidence;
-            entry.source = meshtastic_RouteSource_ROUTE_SOURCE_DV_ETX;
-            entry.age_secs = (now >= e.lastUpdatedMs) ? (now - e.lastUpdatedMs) / 1000 : 0;
+            entry.age_secs = e.age_secs;
+            if (e.backup_next_hop != NO_NEXT_HOP_PREFERENCE)
+                entry.backup_next_hop = e.backup_next_hop;
             entries.push_back(entry);
         }
-    }
-    // Raw NodeDB next-hop values, flagged LEGACY, for visibility/debugging
-    int totalNodes = nodeDB->getNumMeshNodes();
-    for (int i = 0; i < totalNodes; ++i) {
-        meshtastic_NodeInfoLite *n = nodeDB->getMeshNodeByIndex(i);
-        if (!n || n->num == nodeDB->getNodeNum() || n->next_hop == 0)
-            continue;
-        meshtastic_RoutingTableEntry entry = meshtastic_RoutingTableEntry_init_zero;
-        entry.dest = n->num;
-        entry.next_hop = n->next_hop;
-        entry.source = meshtastic_RouteSource_ROUTE_SOURCE_LEGACY;
-        entries.push_back(entry);
     }
 
     std::unique_ptr<meshtastic_OnDemand> onDemand(new meshtastic_OnDemand);

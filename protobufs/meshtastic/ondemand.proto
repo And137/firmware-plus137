@@ -217,7 +217,8 @@ message RoutingTableEntry {
     float cost = 3;               // aggregated ETX-like cost
     uint32 confidence = 4;        // how sure we are
     uint32 age_secs = 5;          // age of entry in seconds
-    RouteSource source = 6;       // origin of this entry: DV-ETX or legacy NodeDB
+    RouteSource source = 6;       // origin of this entry: DV-ETX or legacy NodeDB (not sent since fw+ 13712)
+    uint32 backup_next_hop = 7;   // fw+ 13712: last-byte id of the backup next hop, 0 when none
 }
 
 message RoutingTable {

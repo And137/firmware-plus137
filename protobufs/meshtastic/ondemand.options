@@ -12,7 +12,7 @@
 *NodeStats.firmware_version max_size:18
 *NodeStats.opportunistic_mode int_size:8
 *RoutingErrorsHistory.routing_errors max_count:40
-*RoutingTable.routes max_count:40
+*RoutingTable.routes max_count:20
 
 # fw+ Broadcast Assist stats sizes
 *BroadcastAssistStats.reflood_attempts int_size:16

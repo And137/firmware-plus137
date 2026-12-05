@@ -59,6 +59,8 @@ struct RouteHealth {
     uint32_t learnedAtMsec = 0;                   ///< millis() when next_hop was last (re)learned (rollover-aware)
     uint8_t consecutiveFailures = 0;              ///< directed deliveries to `dest` that went un-ACKed
     uint8_t lastNextHop = NO_NEXT_HOP_PREFERENCE; ///< the relay byte this health refers to
+    /// fw+ 13712: the previous working relay byte, tried once before the final flood when lastNextHop fails.
+    uint8_t backupNextHop = NO_NEXT_HOP_PREFERENCE;
 };
 
 // M4 (optional, off by default): when a route is not proven healthy, fall back to flooding one retry
@@ -92,30 +94,18 @@ class NextHopRouter : public FloodingRouter
     /// The caller saves the NodeDB.
     uint32_t resetRoutingTable();
 
-    /// fw+: one next-hop entry for OnDemand route snapshots (same fields as the fork).
+    /// fw+: one next-hop entry for OnDemand route snapshots.
     struct PublicRouteEntry {
         uint32_t dest;
         uint8_t next_hop;
-        float aggregated_cost;
-        uint8_t confidence;
-        uint32_t lastUpdatedMs;
+        uint8_t backup_next_hop;     ///< fw+ 13712: NO_NEXT_HOP_PREFERENCE when there is none
+        uint8_t consecutive_failures; ///< un-ACKed directed deliveries in a row (0 when not tracked)
+        uint32_t age_secs;           ///< since the route was learned or confirmed; else since dest was last heard
     };
 
-    /// fw+: next-hop snapshot. develop keeps next hops per node in NodeDB, not in a route table, so every
-    /// node with a known next hop is listed. Cost and confidence are not tracked on develop and are 0.
-    /// includeStale is accepted for the fork's signature; stale entries are not filtered here.
-    std::vector<PublicRouteEntry> getRouteSnapshot(bool includeStale = false)
-    {
-        std::vector<PublicRouteEntry> out;
-        if (!nodeDB) return out;
-        const NodeNum self = nodeDB->getNodeNum();
-        for (size_t i = 0; i < nodeDB->getNumMeshNodes(); ++i) {
-            const meshtastic_NodeInfoLite *n = nodeDB->getMeshNodeByIndex(i);
-            if (!n || n->num == self || n->next_hop == 0) continue;
-            out.push_back(PublicRouteEntry{n->num, n->next_hop, 0.0f, 0, n->last_heard * 1000u});
-        }
-        return out;
-    }
+    /// fw+: next-hop snapshot. develop keeps next hops per node in NodeDB (no DV-ETX cost), so every node with a
+    /// known next hop is listed. Age and backup come from the RAM route health when it still matches the hop.
+    std::vector<PublicRouteEntry> getRouteSnapshot();
 
     /**
      * Send a packet
@@ -245,6 +235,9 @@ class NextHopRouter : public FloodingRouter
     bool isRouteStale(const RouteHealth &h, uint32_t now) const;
     /// Forget any health record for `dest`.
     void clearRouteHealth(NodeNum dest);
+    /// fw+ 13712: on the final retry, send once via the route's backup hop (and promote it) before flooding.
+    /// @return true if the backup try was sent; false leaves the normal flood fallback to run.
+    bool tryBackupNextHop(PendingPacket &pending);
 
 #ifdef PIO_UNIT_TESTING
   public: // expose getNextHop to the test shim without widening production visibility
