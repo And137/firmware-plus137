@@ -4,10 +4,17 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
-## Build 13713 (not released yet)
+## Build 13714 (2026-12-06)
+- Manual next hops: up to 10 entries (destination, next hop, permanent) in the new module config section `manual_routes` (`ModuleConfig` / `LocalModuleConfig` field 137, `ModuleConfigType` `MANUAL_ROUTES_CONFIG` = 137), read with `get_module_config` and saved with `set_module_config` without a reboot, locally or over remote admin. The node stores full node numbers; only the last byte of the next hop goes on air.
+- A permanent entry is the first choice for its destination (also when this node relays a DM towards it). When a delivery over it stays un-ACKed up to the final retry, the node sends once via the hop it learned by itself (or the route's backup), then floods as before. After 3 failures in a row the manual hop rests for 10 minutes while the learned hop carries the traffic, then it gets another chance; it never leaves the list by itself.
+- An entry that is not permanent is set once, when the list is saved, like a next hop learned from an ACK (only for destinations in the NodeDB); the usual rules may replace it later.
+- OnDemand routing table: permanent manual entries are listed with the new `RoutingTableEntry` field 8 `manual` and their learned hop as the backup. The Mesh+ 137 app (from 2.8.5-137.20) edits the list in FW+ Configuration.
+- The config dump to the phone stops after `BROADCAST_ASSIST_CONFIG` instead of `_MAX`, which the new value 137 would have stretched by 114 empty steps.
+
+## Build 13713 (not released on its own; included in 13714)
 - OnDemand routing errors (`REQUEST_ROUTING_ERRORS`), packet exchange log (`REQUEST_PACKET_EXCHANGE_HISTORY`) and Broadcast Assist stats (`REQUEST_BROADCAST_ASSIST_STATS`) only for admins, like the routing table since 13711: another node gets them only when its request arrives PKI-encrypted with a public key from the node's admin keys; others get `RESPONSE_NOT_AUTHORIZED`. The node's own phone always gets them.
 - `RESPONSE_NOT_AUTHORIZED` names the refused request in the new `OnDemandResponse` field 15 `refused_request`, so the app matches the refusal to the right button when several requests wait.
-- OnDemand cooldown per requester and request type: 25 s (55 s for multi-packet lists) only for requests signed with one of the node's admin keys; any other node waits three times as long (75 s / 165 s). Requests from the node's own phone are not limited. The Mesh+ 137 app (from 2.8.5-137.19) waits 90 s / 180 s before it repeats a request to a node that has not shown it holds our admin key.
+- OnDemand cooldown per requester and request type: 25 s (55 s for multi-packet lists) only for requests signed with one of the node's admin keys; any other node waits three times as long (75 s / 165 s). Requests from the node's own phone are not limited. The Mesh+ 137 app (from 2.8.5-137.20) waits 90 s / 180 s before it repeats a request to a node that has not shown it holds our admin key.
 - FW+ defaults for nodes flashed over upstream Meshtastic or an older firmware without a full erase: such a node kept a saved module config without the FW+ section, so every FW+ switch loaded as off, including "private messages not sent over MQTT". At boot the node now installs the FW+ defaults (the same as on a fresh node) once and saves them. Nodes that already have FW+ settings keep them.
 
 ## Build 13712 (2026-12-05)

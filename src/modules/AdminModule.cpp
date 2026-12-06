@@ -1411,6 +1411,17 @@ bool AdminModule::handleSetModuleConfig(const meshtastic_ModuleConfig &c)
         moduleConfig.broadcast_assist = c.payload_variant.broadcast_assist;
         shouldReboot = false;
         break;
+    case meshtastic_ModuleConfig_manual_routes_tag: { // fw+ 13714: next hops assigned by hand, used at once
+        auto routes = c.payload_variant.manual_routes;
+        NextHopRouter::sanitizeManualRoutes(routes);
+        LOG_INFO("Set module config: manual next hops (%u)", (unsigned)routes.routes_count);
+        moduleConfig.has_manual_routes = true;
+        moduleConfig.manual_routes = routes;
+        if (router)
+            static_cast<NextHopRouter *>(router)->applyManualRoutes();
+        shouldReboot = false;
+        break;
+    }
     case meshtastic_ModuleConfig_tak_tag:
         LOG_INFO("Set module config: TAK");
         moduleConfig.has_tak = true;
@@ -1683,6 +1694,11 @@ void AdminModule::handleGetModuleConfig(const meshtastic_MeshPacket &req, const 
             configName = "Broadcast Assist";
             res.get_module_config_response.which_payload_variant = meshtastic_ModuleConfig_broadcast_assist_tag;
             res.get_module_config_response.payload_variant.broadcast_assist = moduleConfig.broadcast_assist;
+            break;
+        case meshtastic_AdminMessage_ModuleConfigType_MANUAL_ROUTES_CONFIG: // fw+ 13714
+            configName = "Manual next hops";
+            res.get_module_config_response.which_payload_variant = meshtastic_ModuleConfig_manual_routes_tag;
+            res.get_module_config_response.payload_variant.manual_routes = moduleConfig.manual_routes;
             break;
         case meshtastic_AdminMessage_ModuleConfigType_TAK_CONFIG:
             configName = "TAK";

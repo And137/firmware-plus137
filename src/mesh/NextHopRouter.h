@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FloodingRouter.h"
+#include "meshtastic/module_config.pb.h"
 #include <map>
 #include <optional>
 
@@ -101,7 +102,16 @@ class NextHopRouter : public FloodingRouter
         uint8_t backup_next_hop;     ///< fw+ 13712: NO_NEXT_HOP_PREFERENCE when there is none
         uint8_t consecutive_failures; ///< un-ACKed directed deliveries in a row (0 when not tracked)
         uint32_t age_secs;           ///< since the route was learned or confirmed; else since dest was last heard
+        bool manual = false;          ///< fw+ 13714: next_hop is a permanent manual entry, backup the learned hop
     };
+
+    /// fw+ 13714: cleans a manual route list from the app in place: drops entries without a destination or next hop,
+    /// broadcast addresses and ourselves, and keeps the last entry per destination.
+    static void sanitizeManualRoutes(meshtastic_ModuleConfig_ManualRoutesConfig &cfg);
+
+    /// fw+ 13714: call after moduleConfig.manual_routes changed. Sets every non-permanent entry as the learned next
+    /// hop of its destination (when the destination is in the NodeDB) and forgets the manual route failures.
+    void applyManualRoutes();
 
     /// fw+: next-hop snapshot. develop keeps next hops per node in NodeDB (no DV-ETX cost), so every node with a
     /// known next hop is listed. Age and backup come from the RAM route health when it still matches the hop.
@@ -238,6 +248,27 @@ class NextHopRouter : public FloodingRouter
     /// fw+ 13712: on the final retry, send once via the route's backup hop (and promote it) before flooding.
     /// @return true if the backup try was sent; false leaves the normal flood fallback to run.
     bool tryBackupNextHop(PendingPacket &pending);
+
+    // --- fw+ 13714 manual next hops (moduleConfig.manual_routes). A permanent entry is the first choice for its
+    // destination. After ROUTE_FAILURE_THRESHOLD un-ACKed deliveries in a row it rests for MANUAL_ROUTE_REST_MSEC,
+    // and the learned next hop (or flooding) carries the traffic meanwhile; then it gets one more chance. ---
+    constexpr static uint8_t MANUAL_ROUTES_MAX = 10;
+    constexpr static uint32_t MANUAL_ROUTE_REST_MSEC = 10UL * 60 * 1000;
+    struct ManualRouteHealth {
+        NodeNum dest = 0; ///< 0 == empty slot
+        uint8_t failures = 0;
+        uint32_t restingSinceMsec = 0;
+    };
+    ManualRouteHealth manualHealth[MANUAL_ROUTES_MAX] = {};
+    /// @return the permanent manual entry for `dest`, or nullptr.
+    const meshtastic_ModuleConfig_ManualRoutesConfig_Route *findPermanentManualRoute(NodeNum dest) const;
+    /// @return true while the permanent manual hop of `dest` rests after failing.
+    bool isManualRouteResting(NodeNum dest, uint32_t now);
+    void noteManualRouteFailure(NodeNum dest, uint32_t now);
+    void noteManualRouteSuccess(NodeNum dest);
+    /// On the final retry of a packet sent over a permanent manual hop: count the failure and send once via the
+    /// learned (or backup) hop. @return true if that try was sent.
+    bool tryLearnedAfterManualHop(PendingPacket &pending);
 
 #ifdef PIO_UNIT_TESTING
   public: // expose getNextHop to the test shim without widening production visibility

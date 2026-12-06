@@ -178,6 +178,8 @@ message AdminMessage {
     NODEMOD_ADMIN_CONFIG = 20;
     // fw+ Broadcast Assist module config
     BROADCAST_ASSIST_CONFIG = 23;
+    // fw+ 13714: next hops assigned by hand
+    MANUAL_ROUTES_CONFIG = 137;
   }
 
   enum BackupLocation {

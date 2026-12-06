@@ -221,6 +221,7 @@ message RoutingTableEntry {
     uint32 age_secs = 5;          // age of entry in seconds
     RouteSource source = 6;       // origin of this entry: DV-ETX or legacy NodeDB (not sent since fw+ 13712)
     uint32 backup_next_hop = 7;   // fw+ 13712: last-byte id of the backup next hop, 0 when none
+    bool manual = 8;              // fw+ 13714: next_hop is a permanent manual entry (backup = the learned hop)
 }
 
 message RoutingTable {

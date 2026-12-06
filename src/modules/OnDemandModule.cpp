@@ -935,6 +935,7 @@ std::vector<std::vector<uint8_t>> OnDemandModule::createSegmentedRoutingTable()
             entry.age_secs = e.age_secs;
             if (e.backup_next_hop != NO_NEXT_HOP_PREFERENCE)
                 entry.backup_next_hop = e.backup_next_hop;
+            entry.manual = e.manual; // fw+ 13714
             entries.push_back(entry);
         }
     }

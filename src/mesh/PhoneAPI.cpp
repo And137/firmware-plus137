@@ -955,8 +955,9 @@ size_t PhoneAPI::getFromRadio(uint8_t *buf)
         }
 
         config_state++;
-        // Advance when we have sent all of our ModuleConfig objects
-        if (config_state > (_meshtastic_AdminMessage_ModuleConfigType_MAX + 1)) {
+        // Advance when we have sent all of our ModuleConfig objects. fw+ 13714: stop after the last type the dump
+        // carries; MANUAL_ROUTES_CONFIG (137) is only read with get_module_config, and _MAX would walk 114 empty steps.
+        if (config_state > (meshtastic_AdminMessage_ModuleConfigType_BROADCAST_ASSIST_CONFIG + 1)) {
 #ifdef MESHTASTIC_PHONEAPI_ACCESS_CONTROL
             if (!getAdminAuthorized()) {
                 // Unauthorized client: skip node DB and file manifest - only send config complete

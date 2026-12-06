@@ -108,6 +108,9 @@ typedef struct _meshtastic_LocalModuleConfig {
     /* Broadcast Assist Config */
     bool has_broadcast_assist;
     meshtastic_ModuleConfig_BroadcastAssistConfig broadcast_assist;
+    /* fw+ 13714: next hops assigned by hand */
+    bool has_manual_routes;
+    meshtastic_ModuleConfig_ManualRoutesConfig manual_routes;
 } meshtastic_LocalModuleConfig;
 
 
@@ -117,9 +120,9 @@ extern "C" {
 
 /* Initializer values for message structs */
 #define meshtastic_LocalConfig_init_default      {false, meshtastic_Config_DeviceConfig_init_default, false, meshtastic_Config_PositionConfig_init_default, false, meshtastic_Config_PowerConfig_init_default, false, meshtastic_Config_NetworkConfig_init_default, false, meshtastic_Config_DisplayConfig_init_default, false, meshtastic_Config_LoRaConfig_init_default, false, meshtastic_Config_BluetoothConfig_init_default, 0, false, meshtastic_Config_SecurityConfig_init_default}
-#define meshtastic_LocalModuleConfig_init_default {false, meshtastic_ModuleConfig_MQTTConfig_init_default, false, meshtastic_ModuleConfig_SerialConfig_init_default, false, meshtastic_ModuleConfig_ExternalNotificationConfig_init_default, false, meshtastic_ModuleConfig_StoreForwardConfig_init_default, false, meshtastic_ModuleConfig_RangeTestConfig_init_default, false, meshtastic_ModuleConfig_TelemetryConfig_init_default, false, meshtastic_ModuleConfig_CannedMessageConfig_init_default, 0, false, meshtastic_ModuleConfig_AudioConfig_init_default, false, meshtastic_ModuleConfig_RemoteHardwareConfig_init_default, false, meshtastic_ModuleConfig_NeighborInfoConfig_init_default, false, meshtastic_ModuleConfig_AmbientLightingConfig_init_default, false, meshtastic_ModuleConfig_DetectionSensorConfig_init_default, false, meshtastic_ModuleConfig_PaxcounterConfig_init_default, false, meshtastic_ModuleConfig_StatusMessageConfig_init_default, false, meshtastic_ModuleConfig_TrafficManagementConfig_init_default, false, meshtastic_ModuleConfig_TAKConfig_init_default, false, meshtastic_ModuleConfig_MeshBeaconConfig_init_default, false, meshtastic_ModuleConfig_NodeModConfig_init_default, false, meshtastic_ModuleConfig_NodeModAdminConfig_init_default, false, meshtastic_ModuleConfig_BroadcastAssistConfig_init_default}
+#define meshtastic_LocalModuleConfig_init_default {false, meshtastic_ModuleConfig_MQTTConfig_init_default, false, meshtastic_ModuleConfig_SerialConfig_init_default, false, meshtastic_ModuleConfig_ExternalNotificationConfig_init_default, false, meshtastic_ModuleConfig_StoreForwardConfig_init_default, false, meshtastic_ModuleConfig_RangeTestConfig_init_default, false, meshtastic_ModuleConfig_TelemetryConfig_init_default, false, meshtastic_ModuleConfig_CannedMessageConfig_init_default, 0, false, meshtastic_ModuleConfig_AudioConfig_init_default, false, meshtastic_ModuleConfig_RemoteHardwareConfig_init_default, false, meshtastic_ModuleConfig_NeighborInfoConfig_init_default, false, meshtastic_ModuleConfig_AmbientLightingConfig_init_default, false, meshtastic_ModuleConfig_DetectionSensorConfig_init_default, false, meshtastic_ModuleConfig_PaxcounterConfig_init_default, false, meshtastic_ModuleConfig_StatusMessageConfig_init_default, false, meshtastic_ModuleConfig_TrafficManagementConfig_init_default, false, meshtastic_ModuleConfig_TAKConfig_init_default, false, meshtastic_ModuleConfig_MeshBeaconConfig_init_default, false, meshtastic_ModuleConfig_NodeModConfig_init_default, false, meshtastic_ModuleConfig_NodeModAdminConfig_init_default, false, meshtastic_ModuleConfig_BroadcastAssistConfig_init_default, false, meshtastic_ModuleConfig_ManualRoutesConfig_init_default}
 #define meshtastic_LocalConfig_init_zero         {false, meshtastic_Config_DeviceConfig_init_zero, false, meshtastic_Config_PositionConfig_init_zero, false, meshtastic_Config_PowerConfig_init_zero, false, meshtastic_Config_NetworkConfig_init_zero, false, meshtastic_Config_DisplayConfig_init_zero, false, meshtastic_Config_LoRaConfig_init_zero, false, meshtastic_Config_BluetoothConfig_init_zero, 0, false, meshtastic_Config_SecurityConfig_init_zero}
-#define meshtastic_LocalModuleConfig_init_zero   {false, meshtastic_ModuleConfig_MQTTConfig_init_zero, false, meshtastic_ModuleConfig_SerialConfig_init_zero, false, meshtastic_ModuleConfig_ExternalNotificationConfig_init_zero, false, meshtastic_ModuleConfig_StoreForwardConfig_init_zero, false, meshtastic_ModuleConfig_RangeTestConfig_init_zero, false, meshtastic_ModuleConfig_TelemetryConfig_init_zero, false, meshtastic_ModuleConfig_CannedMessageConfig_init_zero, 0, false, meshtastic_ModuleConfig_AudioConfig_init_zero, false, meshtastic_ModuleConfig_RemoteHardwareConfig_init_zero, false, meshtastic_ModuleConfig_NeighborInfoConfig_init_zero, false, meshtastic_ModuleConfig_AmbientLightingConfig_init_zero, false, meshtastic_ModuleConfig_DetectionSensorConfig_init_zero, false, meshtastic_ModuleConfig_PaxcounterConfig_init_zero, false, meshtastic_ModuleConfig_StatusMessageConfig_init_zero, false, meshtastic_ModuleConfig_TrafficManagementConfig_init_zero, false, meshtastic_ModuleConfig_TAKConfig_init_zero, false, meshtastic_ModuleConfig_MeshBeaconConfig_init_zero, false, meshtastic_ModuleConfig_NodeModConfig_init_zero, false, meshtastic_ModuleConfig_NodeModAdminConfig_init_zero, false, meshtastic_ModuleConfig_BroadcastAssistConfig_init_zero}
+#define meshtastic_LocalModuleConfig_init_zero   {false, meshtastic_ModuleConfig_MQTTConfig_init_zero, false, meshtastic_ModuleConfig_SerialConfig_init_zero, false, meshtastic_ModuleConfig_ExternalNotificationConfig_init_zero, false, meshtastic_ModuleConfig_StoreForwardConfig_init_zero, false, meshtastic_ModuleConfig_RangeTestConfig_init_zero, false, meshtastic_ModuleConfig_TelemetryConfig_init_zero, false, meshtastic_ModuleConfig_CannedMessageConfig_init_zero, 0, false, meshtastic_ModuleConfig_AudioConfig_init_zero, false, meshtastic_ModuleConfig_RemoteHardwareConfig_init_zero, false, meshtastic_ModuleConfig_NeighborInfoConfig_init_zero, false, meshtastic_ModuleConfig_AmbientLightingConfig_init_zero, false, meshtastic_ModuleConfig_DetectionSensorConfig_init_zero, false, meshtastic_ModuleConfig_PaxcounterConfig_init_zero, false, meshtastic_ModuleConfig_StatusMessageConfig_init_zero, false, meshtastic_ModuleConfig_TrafficManagementConfig_init_zero, false, meshtastic_ModuleConfig_TAKConfig_init_zero, false, meshtastic_ModuleConfig_MeshBeaconConfig_init_zero, false, meshtastic_ModuleConfig_NodeModConfig_init_zero, false, meshtastic_ModuleConfig_NodeModAdminConfig_init_zero, false, meshtastic_ModuleConfig_BroadcastAssistConfig_init_zero, false, meshtastic_ModuleConfig_ManualRoutesConfig_init_zero}
 
 /* Field tags (for use in manual encoding/decoding) */
 #define meshtastic_LocalConfig_device_tag        1
@@ -152,6 +155,7 @@ extern "C" {
 #define meshtastic_LocalModuleConfig_node_mod_tag 20
 #define meshtastic_LocalModuleConfig_node_mod_admin_tag 21
 #define meshtastic_LocalModuleConfig_broadcast_assist_tag 24
+#define meshtastic_LocalModuleConfig_manual_routes_tag 137
 
 /* Struct field encoding specification for nanopb */
 #define meshtastic_LocalConfig_FIELDLIST(X, a) \
@@ -196,7 +200,8 @@ X(a, STATIC,   OPTIONAL, MESSAGE,  tak,              17) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  mesh_beacon,      18) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  node_mod,         20) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  node_mod_admin,   21) \
-X(a, STATIC,   OPTIONAL, MESSAGE,  broadcast_assist,  24)
+X(a, STATIC,   OPTIONAL, MESSAGE,  broadcast_assist,  24) \
+X(a, STATIC,   OPTIONAL, MESSAGE,  manual_routes,   137)
 #define meshtastic_LocalModuleConfig_CALLBACK NULL
 #define meshtastic_LocalModuleConfig_DEFAULT NULL
 #define meshtastic_LocalModuleConfig_mqtt_MSGTYPE meshtastic_ModuleConfig_MQTTConfig
@@ -219,6 +224,7 @@ X(a, STATIC,   OPTIONAL, MESSAGE,  broadcast_assist,  24)
 #define meshtastic_LocalModuleConfig_node_mod_MSGTYPE meshtastic_ModuleConfig_NodeModConfig
 #define meshtastic_LocalModuleConfig_node_mod_admin_MSGTYPE meshtastic_ModuleConfig_NodeModAdminConfig
 #define meshtastic_LocalModuleConfig_broadcast_assist_MSGTYPE meshtastic_ModuleConfig_BroadcastAssistConfig
+#define meshtastic_LocalModuleConfig_manual_routes_MSGTYPE meshtastic_ModuleConfig_ManualRoutesConfig
 
 extern const pb_msgdesc_t meshtastic_LocalConfig_msg;
 extern const pb_msgdesc_t meshtastic_LocalModuleConfig_msg;
@@ -230,7 +236,7 @@ extern const pb_msgdesc_t meshtastic_LocalModuleConfig_msg;
 /* Maximum encoded size of messages (where known) */
 #define MESHTASTIC_MESHTASTIC_LOCALONLY_PB_H_MAX_SIZE meshtastic_LocalModuleConfig_size
 #define meshtastic_LocalConfig_size              773
-#define meshtastic_LocalModuleConfig_size        1641
+#define meshtastic_LocalModuleConfig_size        1785
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -172,4 +172,9 @@ message LocalModuleConfig {
   * Broadcast Assist Config
   */
   ModuleConfig.BroadcastAssistConfig broadcast_assist = 24;
+
+  /*
+  * fw+ 13714: next hops assigned by hand
+  */
+  ModuleConfig.ManualRoutesConfig manual_routes = 137;
 }

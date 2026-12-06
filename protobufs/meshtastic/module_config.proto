@@ -1524,6 +1524,20 @@ message ModuleConfig {
     repeated uint32 allowed_ports = 8;
   }
 
+  // fw+ 13714: next hops assigned by hand, up to 10 entries. Saved without a reboot.
+  message ManualRoutesConfig {
+    message Route {
+      // Destination node number
+      fixed32 dest = 1;
+      // Full node number of the neighbor that relays to dest; only its last byte goes on air
+      fixed32 next_hop = 2;
+      // Permanent: stays the first choice even after it stops answering (the learned next hop is used meanwhile).
+      // Not permanent: set once like a learned next hop and replaced by the usual rules.
+      bool permanent = 3;
+    }
+    repeated Route routes = 1;
+  }
+
   oneof payload_variant {
     /*
      * TODO: REPLACE
@@ -1601,6 +1615,9 @@ message ModuleConfig {
 
     // fw+ Broadcast Assist configuration
     BroadcastAssistConfig broadcast_assist = 24;
+
+    // fw+ 13714: next hops assigned by hand
+    ManualRoutesConfig manual_routes = 137;
 
     /*
      * Traffic management module config for mesh network optimization

@@ -404,9 +404,20 @@ std::optional<uint8_t> NextHopRouter::getNextHop(NodeNum to, uint8_t relay_node)
     if (isBroadcast(to))
         return std::nullopt;
 
+    // fw+ 13714: a permanent manual entry comes first, unless it rests after failing or the manual hop is the one
+    // that handed us the packet. The user chose this hop, so its byte is not checked against the neighbor list.
+    uint8_t manualHop = NO_NEXT_HOP_PREFERENCE;
+    if (const auto *m = findPermanentManualRoute(to)) {
+        manualHop = nodeDB->getLastByteOfNodeNum(m->next_hop);
+        if (manualHop != relay_node && !isManualRouteResting(to, Time::stampMillis())) {
+            LOG_DEBUG("Next hop for 0x%08x is 0x%x (manual)", to, manualHop);
+            return manualHop;
+        }
+    }
+
     // Hot store first: a direct array hit on the live NodeDB entry.
     meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(to);
-    if (node && node->next_hop) {
+    if (node && node->next_hop && node->next_hop != manualHop) {
         // M3: proactively decay a stale or repeatedly-failing route back to flooding, so a dead hop
         // isn't trusted on the next DM's first (and on dense meshes, slowest) attempt. We only act on
         // a health record that still matches the stored byte; a next_hop set by another path (e.g.
@@ -571,7 +582,12 @@ int32_t NextHopRouter::doRetransmissions()
                           p.packet->id, p.numRetransmissions);
 
                 if (!isBroadcast(p.packet->to)) {
-                    if (p.numRetransmissions == 1 && tryBackupNextHop(p)) {
+                    if (p.numRetransmissions == 1 && tryLearnedAfterManualHop(p)) {
+                        // fw+ 13714: the manual hop went un-ACKed; the learned hop got one directed try instead.
+                        setNextTx(&p);
+                        d = min((int32_t)(p.nextTxMsec - now), d);
+                        continue;
+                    } else if (p.numRetransmissions == 1 && tryBackupNextHop(p)) {
                         // fw+ 13712: the backup hop got one extra directed try; the flood below stays the last
                         // resort, so the retry count is kept for the next round.
                         setNextTx(&p);
@@ -735,6 +751,7 @@ void NextHopRouter::noteRouteLearned(NodeNum dest, uint8_t nextHop, uint32_t now
 
 void NextHopRouter::noteRouteSuccess(NodeNum dest, uint32_t now)
 {
+    noteManualRouteSuccess(dest); // fw+ 13714
     RouteHealth *h = findRouteHealth(dest);
     if (!h)
         return; // only routes we actually learned have health to refresh
@@ -770,6 +787,8 @@ uint32_t NextHopRouter::resetRoutingTable()
     }
     for (auto &h : routeHealth)
         h = RouteHealth{};
+    for (auto &m : manualHealth) // fw+ 13714: manual entries stay, their failures are forgotten
+        m = ManualRouteHealth{};
     return cleared;
 }
 
@@ -822,9 +841,30 @@ std::vector<NextHopRouter::PublicRouteEntry> NextHopRouter::getRouteSnapshot()
         return out;
     const NodeNum self = nodeDB->getNodeNum();
     const uint32_t now = Time::stampMillis();
+    // fw+ 13714: permanent manual entries first, with the learned hop (or the route's backup) as their backup
+    if (moduleConfig.has_manual_routes) {
+        const auto &cfg = moduleConfig.manual_routes;
+        for (pb_size_t i = 0; i < cfg.routes_count; i++) {
+            const auto &r = cfg.routes[i];
+            if (!r.permanent)
+                continue;
+            PublicRouteEntry e{r.dest, nodeDB->getLastByteOfNodeNum(r.next_hop), NO_NEXT_HOP_PREFERENCE, 0, 0};
+            e.manual = true;
+            const meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(r.dest);
+            const RouteHealth *h = findRouteHealth(r.dest);
+            if (n && n->next_hop != NO_NEXT_HOP_PREFERENCE && n->next_hop != e.next_hop)
+                e.backup_next_hop = n->next_hop;
+            else if (h && h->backupNextHop != e.next_hop)
+                e.backup_next_hop = h->backupNextHop;
+            for (const auto &m : manualHealth)
+                if (m.dest == r.dest)
+                    e.consecutive_failures = m.failures;
+            out.push_back(e);
+        }
+    }
     for (size_t i = 0; i < nodeDB->getNumMeshNodes(); ++i) {
         const meshtastic_NodeInfoLite *n = nodeDB->getMeshNodeByIndex(i);
-        if (!n || n->num == self || n->next_hop == NO_NEXT_HOP_PREFERENCE)
+        if (!n || n->num == self || n->next_hop == NO_NEXT_HOP_PREFERENCE || findPermanentManualRoute(n->num))
             continue;
         PublicRouteEntry e{n->num, n->next_hop, NO_NEXT_HOP_PREFERENCE, 0, 0};
         const RouteHealth *h = findRouteHealth(n->num);
@@ -838,4 +878,151 @@ std::vector<NextHopRouter::PublicRouteEntry> NextHopRouter::getRouteSnapshot()
         out.push_back(e);
     }
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// fw+ 13714: manual next hops (moduleConfig.manual_routes, set from the app over admin).
+// ---------------------------------------------------------------------------
+
+void NextHopRouter::sanitizeManualRoutes(meshtastic_ModuleConfig_ManualRoutesConfig &cfg)
+{
+    const NodeNum self = nodeDB ? nodeDB->getNodeNum() : 0;
+    pb_size_t kept = 0;
+    for (pb_size_t i = 0; i < cfg.routes_count; i++) {
+        const auto r = cfg.routes[i];
+        if (r.dest == 0 || r.next_hop == 0 || isBroadcast(r.dest) || isBroadcast(r.next_hop) || r.dest == self ||
+            r.next_hop == self)
+            continue;
+        pb_size_t j = 0;
+        while (j < kept && cfg.routes[j].dest != r.dest)
+            j++;
+        cfg.routes[j] = r; // a later entry for the same destination replaces the earlier one
+        if (j == kept)
+            kept++;
+    }
+    cfg.routes_count = kept;
+}
+
+void NextHopRouter::applyManualRoutes()
+{
+    for (auto &m : manualHealth)
+        m = ManualRouteHealth{};
+    if (!moduleConfig.has_manual_routes)
+        return;
+    const uint32_t now = Time::stampMillis();
+    const auto &cfg = moduleConfig.manual_routes;
+    for (pb_size_t i = 0; i < cfg.routes_count; i++) {
+        const auto &r = cfg.routes[i];
+        if (r.permanent)
+            continue;
+        // Not permanent: set it like a hop learned from an ACK; the usual rules may replace it later.
+        meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(r.dest);
+        if (!n) {
+            LOG_INFO("Manual next hop for 0x%08x not set: not in the NodeDB", r.dest);
+            continue;
+        }
+        const uint8_t hop = nodeDB->getLastByteOfNodeNum(r.next_hop);
+        n->next_hop = hop;
+        noteRouteLearned(r.dest, hop, now);
+#if HAS_TRAFFIC_MANAGEMENT
+        if (trafficManagementModule)
+            trafficManagementModule->setNextHop(r.dest, hop);
+#endif
+        LOG_INFO("Manual next hop for 0x%08x set to 0x%x (not permanent)", r.dest, hop);
+    }
+}
+
+const meshtastic_ModuleConfig_ManualRoutesConfig_Route *NextHopRouter::findPermanentManualRoute(NodeNum dest) const
+{
+    if (!moduleConfig.has_manual_routes || dest == 0)
+        return nullptr;
+    const auto &cfg = moduleConfig.manual_routes;
+    for (pb_size_t i = 0; i < cfg.routes_count; i++)
+        if (cfg.routes[i].permanent && cfg.routes[i].dest == dest)
+            return &cfg.routes[i];
+    return nullptr;
+}
+
+bool NextHopRouter::isManualRouteResting(NodeNum dest, uint32_t now)
+{
+    for (auto &m : manualHealth) {
+        if (m.dest != dest)
+            continue;
+        if (m.failures < ROUTE_FAILURE_THRESHOLD)
+            return false;
+        if ((uint32_t)(now - m.restingSinceMsec) < MANUAL_ROUTE_REST_MSEC)
+            return true;
+        // Rested long enough: one more chance, and back to resting after its next failure.
+        m.failures = ROUTE_FAILURE_THRESHOLD - 1;
+        LOG_INFO("Manual next hop for 0x%08x rested; try it again", dest);
+        return false;
+    }
+    return false;
+}
+
+void NextHopRouter::noteManualRouteFailure(NodeNum dest, uint32_t now)
+{
+    ManualRouteHealth *slot = nullptr;
+    for (auto &m : manualHealth) {
+        if (m.dest == dest) {
+            slot = &m;
+            break;
+        }
+        if (!slot && m.dest == 0)
+            slot = &m;
+    }
+    if (!slot)
+        slot = &manualHealth[0]; // every slot names another destination (entries removed since): reuse one
+    if (slot->dest != dest)
+        *slot = ManualRouteHealth{};
+    slot->dest = dest;
+    if (slot->failures < 255)
+        slot->failures++;
+    if (slot->failures == ROUTE_FAILURE_THRESHOLD) {
+        slot->restingSinceMsec = Time::skipZero(now);
+        LOG_INFO("Manual next hop for 0x%08x failed %u times; use the learned hop for %u min", dest, slot->failures,
+                 (unsigned)(MANUAL_ROUTE_REST_MSEC / 60000));
+    }
+}
+
+void NextHopRouter::noteManualRouteSuccess(NodeNum dest)
+{
+    for (auto &m : manualHealth)
+        if (m.dest == dest && m.failures < ROUTE_FAILURE_THRESHOLD)
+            m.failures = 0; // a resting manual hop keeps resting: this ACK came another way
+}
+
+bool NextHopRouter::tryLearnedAfterManualHop(PendingPacket &pending)
+{
+    meshtastic_MeshPacket *pkt = pending.packet;
+    const auto *m = findPermanentManualRoute(pkt->to);
+    if (!m)
+        return false;
+    const uint8_t manualHop = nodeDB->getLastByteOfNodeNum(m->next_hop);
+    if (pkt->next_hop != manualHop)
+        return false;
+    noteManualRouteFailure(pkt->to, Time::stampMillis());
+
+    uint8_t alt = NO_NEXT_HOP_PREFERENCE;
+    const meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(pkt->to);
+    if (n && n->next_hop != NO_NEXT_HOP_PREFERENCE && n->next_hop != manualHop)
+        alt = n->next_hop;
+    else if (const RouteHealth *h = findRouteHealth(pkt->to))
+        if (h->backupNextHop != NO_NEXT_HOP_PREFERENCE && h->backupNextHop != manualHop)
+            alt = h->backupNextHop;
+    if (alt == NO_NEXT_HOP_PREFERENCE)
+        return false;
+    if (nodeDB->resolveLastByte(alt, /*requireDirectNeighbor=*/true).status != LastByteResolution::Unique)
+        return false;
+    if (wasRelayer(alt, pkt->id, getFrom(pkt)))
+        return false;
+
+    LOG_INFO("Manual next hop 0x%x for 0x%08x un-ACKed; try learned hop 0x%x", manualHop, pkt->to, alt);
+    pkt->next_hop = alt; // the next round of this packet follows the usual backup / flood rules
+    if (auto *copy = packetPool.allocCopy(*pkt)) {
+        copy->relay_node = nodeDB->getLastByteOfNodeNum(getNodeNum());
+        if (Router::send(copy) == ERRNO_SHOULD_RELEASE)
+            packetPool.release(copy);
+    }
+    return true;
 }
