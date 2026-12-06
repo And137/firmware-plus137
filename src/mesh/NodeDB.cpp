@@ -1461,6 +1461,40 @@ static void installNodeModAdminDefaults(meshtastic_LocalModuleConfig &mc)
     mc.node_mod_admin.additional_txutil = default_chantxutil_user_additional;
 }
 
+// fw+ 13715: Broadcast Assist defaults, the values musznik's FW+ installs. The module stays off until the admin enables it.
+// 0 in degree_threshold means automatic (probabilistic) mode; an empty allowed_ports list means text messages only.
+static void installBroadcastAssistDefaults(meshtastic_ModuleConfig_BroadcastAssistConfig &ba)
+{
+    ba.degree_threshold = 0;
+    ba.dup_threshold = 1;
+    ba.window_ms = 600;
+    ba.max_extra_hops = 1;
+    ba.jitter_ms = 400;
+    ba.airtime_guard = true;
+}
+
+// fw+ 13715: a saved Broadcast Assist section that was never configured (all zero, as every FW+137 build up to 13714
+// left it) gets the defaults; otherwise only zero values are filled, which BroadcastAssistModule already reads as
+// these defaults, so a configured node behaves the same and the app shows the values in use. Returns true on a change.
+static bool backfillBroadcastAssistDefaults(meshtastic_LocalModuleConfig &mc)
+{
+    auto &ba = mc.broadcast_assist;
+    const bool neverConfigured = !mc.has_broadcast_assist ||
+                                 (ba.degree_threshold == 0 && ba.dup_threshold == 0 && ba.window_ms == 0 &&
+                                  ba.max_extra_hops == 0 && ba.jitter_ms == 0 && !ba.airtime_guard && ba.allowed_ports_count == 0);
+    mc.has_broadcast_assist = true;
+    if (neverConfigured) {
+        installBroadcastAssistDefaults(ba); // keeps enabled as it was
+        return true;
+    }
+    bool changed = false;
+    if (ba.dup_threshold == 0) { ba.dup_threshold = 1; changed = true; }
+    if (ba.window_ms == 0) { ba.window_ms = 600; changed = true; }
+    if (ba.jitter_ms == 0) { ba.jitter_ms = 400; changed = true; }
+    if (ba.max_extra_hops == 0) { ba.max_extra_hops = 1; changed = true; }
+    return changed;
+}
+
 void NodeDB::installDefaultModuleConfig()
 {
     LOG_INFO("Install default ModuleConfig");
@@ -1476,6 +1510,8 @@ void NodeDB::installDefaultModuleConfig()
     moduleConfig.has_external_notification = true;
 
     installNodeModAdminDefaults(moduleConfig);
+    moduleConfig.has_broadcast_assist = true;
+    installBroadcastAssistDefaults(moduleConfig.broadcast_assist);
 #if defined(LED_NOTIFICATION) || defined(PCA_LED_NOTIFICATION)
 #define HAS_NOTIFICATION_LED
 #endif
@@ -2928,6 +2964,12 @@ void NodeDB::loadFromDisk()
     if (!moduleConfig.has_node_mod_admin) {
         LOG_INFO("FW+ settings never configured, installing defaults");
         installNodeModAdminDefaults(moduleConfig);
+        saveToDisk(SEGMENT_MODULECONFIG);
+    }
+
+    // fw+ 13715: Broadcast Assist values the app can show instead of zeros
+    if (backfillBroadcastAssistDefaults(moduleConfig)) {
+        LOG_INFO("Broadcast Assist defaults filled in");
         saveToDisk(SEGMENT_MODULECONFIG);
     }
 

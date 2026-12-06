@@ -89,8 +89,8 @@ enum class TrafficType { POSITION, TELEMETRY };
 #define default_local_stats_over_mesh_enabled false          // fw+ 1376: off by default (airtime)
 #define default_local_stats_extended_over_mesh_enabled false // fw+ 1376: off by default (airtime)
 #define default_hydra_udp_rx_copy_enabled false              // fw+ 1376: UDP 4404 RX copies off by default
-#define default_chanutil_user_additional 10
-#define default_chantxutil_user_additional 5
+#define default_chanutil_user_additional 0   // fw+ 13715: extra non-polite ChUtil gate, stock by default (was 10, unused)
+#define default_chantxutil_user_additional 0 // fw+ 13715: stock duty cycle by default (was +5)
 #define default_autoresponder_enabled false
 #define default_autoredirect_messages_enabled false
 

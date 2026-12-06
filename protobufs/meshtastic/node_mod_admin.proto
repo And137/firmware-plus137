@@ -33,7 +33,7 @@ message NodeModAdmin {
   bool idlegame_enabled = 5;
 
   /*
-   * base ch util + additional chan utilization defined by user
+   * fw+ 13715: percentage points added to the non-polite channel utilization gate (stock 40%, at most 100%); 0 = stock
    */
   uint32 additional_chutil = 6;
 

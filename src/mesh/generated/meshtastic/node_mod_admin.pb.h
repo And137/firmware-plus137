@@ -21,7 +21,7 @@ typedef struct _meshtastic_NodeModAdmin {
     bool local_stats_extended_over_mesh_enabled;
     /* idlegame enabled */
     bool idlegame_enabled;
-    /* base ch util + additional chan utilization defined by user */
+    /* fw+ 13715: percentage points added to the non-polite channel utilization gate (stock 40%, at most 100%); 0 = stock */
     uint8_t additional_chutil;
     /* base tx util + additional tx chan utilization defined by user */
     float additional_txutil;

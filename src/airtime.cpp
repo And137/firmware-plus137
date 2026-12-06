@@ -370,7 +370,11 @@ float AirTime::utilizationTXPercent()
 // Both read under the lock and warn after it, for the reason logAirtime() does.
 bool AirTime::isTxAllowedChannelUtil(bool polite)
 {
-    uint8_t percentage = (polite ? polite_channel_util_percent : max_channel_util_percent);
+    uint32_t percentage = (polite ? polite_channel_util_percent : max_channel_util_percent);
+    // fw+ 13715: the admin's extra ChUtil allowance raises only the non-polite gate (stock 40%), at most to 100%;
+    // 0 (the default) keeps the stock limit. The polite gate (25%) stays as in stock.
+    if (!polite)
+        percentage = std::min<uint32_t>(100, percentage + moduleConfig.node_mod_admin.additional_chutil);
     float utilization;
     {
         Held held(this);
@@ -379,7 +383,7 @@ bool AirTime::isTxAllowedChannelUtil(bool polite)
 
     if (utilization < percentage)
         return true;
-    LOG_WARN("Ch. util >%d%%. Skip send", percentage);
+    LOG_WARN("Ch. util >%d%%. Skip send", (int)percentage);
     return false;
 }
 
