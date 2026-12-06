@@ -4,7 +4,7 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
-## Build 13715 (not released yet)
+## Build 13715 (2026-12-06)
 - nRF52 nodes report their bootloader version in `DeviceMetadata` field 19 `bootloader_version` (packed `major << 16 | minor << 8 | patch`, read by the Adafruit core from `NRF_TIMER2->CC[0]` where the bootloader leaves it), the same field as upstream Meshtastic. Meshtastic nRF52 Bootloader releases before 2.6.0 and stock Adafruit 0.9.2 report 0.9.2; other boards report 0. With it the Mesh+ 137 app (from 2.8.5-137.21) shows the installed bootloader and offers the bootloader update over Bluetooth on boards it has a verified package for.
 - Airtime limits as in stock Meshtastic by default: the FW+ extra allowances `additional_txutil` (was +5 on top of the region duty cycle) and `additional_chutil` (was 10) default to 0. Nodes keep the values they already have; set them to 0 in the app to return to the stock limits.
 - `additional_chutil` now works: it adds percentage points to the non-polite channel utilization gate (stock 40%, at most 100%), which node info and, in tracker and sensor roles, position and telemetry check before sending. The polite gate (25%) is unchanged. Up to 13714 the value was stored but not used.
