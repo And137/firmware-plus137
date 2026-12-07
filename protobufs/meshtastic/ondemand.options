@@ -5,7 +5,6 @@
 *NodesList.node_list max_count:10
 *NodeEntry.long_name max_size:40
 *NodeEntry.short_name max_size:5
-*NodeEntry.flood_strikes int_size:8
 *PortCountersHistory.port_counter_history max_count:20
 *ExchangeList.exchange_list max_count:12
 *AirActivityHistory.air_activity_history max_count:10
@@ -25,3 +24,9 @@
 # fw+ noise floor history
 *NoiseFloorHistory.noise_floor max_count:10 int_size:8
 *NoiseFloorHistory.age_secs max_count:10
+
+# fw+ 13716 full favorite / ignored lists (node numbers only, ~40 per packet)
+*NodeIdLists.favorite_ids max_count:40
+*NodeIdLists.ignored_ids max_count:40
+*NodeIdLists.flood_penalties max_count:8
+*FloodPenalty.strikes int_size:8

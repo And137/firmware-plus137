@@ -10,6 +10,7 @@
 #include "configuration.h"
 #include "main.h"
 #include <meshUtils.h>
+#include <algorithm>
 #include <pb_encode.h>
 #include "ProtobufModule.h"
 #include "SPILock.h"
@@ -31,7 +32,6 @@ static const int32_t ON_DEMAND_MESH_PACE_MS = 1000;
 // fw+ 1373: REQUEST_NODES_ONLINE returns only the most recently heard nodes, in one packet
 #define NUM_RECENT_NODES 10
 // fw+ 1377: at most this many entries in the ignored and favorite lists
-#define NUM_LISTED_NODES 20
 #define MAGIC_USB_BATTERY_LEVEL 101
 
 int32_t OnDemandModule::runOnce()
@@ -68,8 +68,7 @@ uint32_t onDemandCooldownMs(uint32_t type, bool fromAdmin)
     case meshtastic_OnDemandType_REQUEST_NODES_DIRECT_ONLINE:
     case meshtastic_OnDemandType_REQUEST_ROUTING_TABLE:
     case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
-    case meshtastic_OnDemandType_REQUEST_NODES_IGNORED:
-    case meshtastic_OnDemandType_REQUEST_NODES_FAVORITE:
+    case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS:
         return ON_DEMAND_LIST_COOLDOWN_MS * factor;
     default:
         return ON_DEMAND_COOLDOWN_MS * factor;
@@ -109,6 +108,7 @@ bool onDemandNeedsAdminKey(uint32_t type)
     case meshtastic_OnDemandType_REQUEST_ROUTING_ERRORS:
     case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
     case meshtastic_OnDemandType_REQUEST_BROADCAST_ASSIST_STATS:
+    case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS: // fw+ 13716
         return true;
     default:
         return false;
@@ -183,12 +183,8 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
                 queueReply(encodeAll(createSegmentedNodeList(true)), mp);
                 break;
             }
-            case meshtastic_OnDemandType_REQUEST_NODES_IGNORED:
-            case meshtastic_OnDemandType_REQUEST_NODES_FAVORITE: {
-                queueReply(encodeAll(t->variant.request.request_type == meshtastic_OnDemandType_REQUEST_NODES_IGNORED
-                                         ? createIgnoredNodeList()
-                                         : createFavoriteNodeList()),
-                           mp);
+            case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS: {
+                queueReply(encodeAll(createNodeIdLists()), mp);
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_PING: {
@@ -314,73 +310,98 @@ std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createRecentNo
     return packNodeList(entries, meshtastic_OnDemandType_RESPONSE_NODES_ONLINE);
 }
 
-// fw+ 1377: ignored nodes. Flood guard penalties first (seconds left, strikes), then nodes ignored in NodeDB and the
-// nodes in lora.ignore_incoming; a node in both keeps one entry with both marks.
-std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createIgnoredNodeList()
+// fw+ 13716: the whole favorite and ignored lists as node numbers (about 40 per packet) and the flood guard penalties,
+// for the app's favorites and ignored screen. Our own node is left out of the favorites. Each packet carries what fits
+// of the favorites, then the ignored nodes, then the penalties; the app joins the packets. An empty answer is one packet.
+std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createNodeIdLists()
 {
-    std::vector<meshtastic_NodeEntry> entries;
-    auto entryFor = [&entries](NodeNum num) -> meshtastic_NodeEntry * {
-        for (auto &e : entries)
-            if (e.node_id == num)
-                return &e;
-        if (entries.size() >= NUM_LISTED_NODES)
-            return nullptr;
-        entries.push_back(meshtastic_NodeEntry_init_zero);
-        entries.back().node_id = num;
-        return &entries.back();
+    std::vector<uint32_t> favorites;
+    std::vector<uint32_t> ignored;
+    auto addIgnored = [&ignored](uint32_t num) {
+        if (num != 0 && std::find(ignored.begin(), ignored.end(), num) == ignored.end())
+            ignored.push_back(num);
     };
-    auto describe = [this](meshtastic_NodeEntry &e) {
-        const meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(e.node_id);
-        if (node && !e.long_name[0])
-            fillNodeEntry(node, e);
-    };
-
-    FloodGuard::Penalty penalties[FloodGuard::MAX_ENTRIES];
-    uint8_t penalized = floodGuard.activePenalties(penalties, FloodGuard::MAX_ENTRIES);
-    for (uint8_t i = 0; i < penalized; i++) {
-        meshtastic_NodeEntry *e = entryFor(penalties[i].node);
-        if (!e)
-            break;
-        describe(*e);
-        e->has_flood_penalty_secs = true;
-        e->flood_penalty_secs = penalties[i].remainingSecs;
-        e->has_flood_strikes = true;
-        e->flood_strikes = penalties[i].strikes;
-    }
     int totalNodes = nodeDB->getNumMeshNodes();
     for (int i = 0; i < totalNodes; i++) {
         meshtastic_NodeInfoLite *node = nodeDB->getMeshNodeByIndex(i);
-        if (!nodeInfoLiteIsIgnored(node))
+        if (!node)
             continue;
-        meshtastic_NodeEntry *e = entryFor(node->num);
-        if (!e)
-            break;
-        describe(*e);
-        e->manually_ignored = true;
+        if (nodeInfoLiteIsFavorite(node) && node->num != myNodeInfo.my_node_num)
+            favorites.push_back(node->num);
+        if (nodeInfoLiteIsIgnored(node))
+            addIgnored(node->num);
     }
-    for (pb_size_t i = 0; i < config.lora.ignore_incoming_count; i++) {
-        meshtastic_NodeEntry *e = entryFor(config.lora.ignore_incoming[i]);
-        if (!e)
-            break;
-        describe(*e);
-        e->manually_ignored = true;
-    }
-    return packNodeList(entries, meshtastic_OnDemandType_RESPONSE_NODES_IGNORED);
-}
+    for (pb_size_t i = 0; i < config.lora.ignore_incoming_count; i++)
+        addIgnored(config.lora.ignore_incoming[i]);
+    FloodGuard::Penalty penalties[FloodGuard::MAX_ENTRIES];
+    const uint8_t penalized = floodGuard.activePenalties(penalties, FloodGuard::MAX_ENTRIES);
 
-// fw+ 1377: favorite nodes, at most NUM_LISTED_NODES, our own node left out.
-std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createFavoriteNodeList()
-{
-    std::vector<meshtastic_NodeEntry> entries;
-    int totalNodes = nodeDB->getNumMeshNodes();
-    for (int i = 0; i < totalNodes && entries.size() < NUM_LISTED_NODES; i++) {
-        meshtastic_NodeInfoLite *node = nodeDB->getMeshNodeByIndex(i);
-        if (!nodeInfoLiteIsFavorite(node) || node->num == myNodeInfo.my_node_num)
-            continue;
-        entries.push_back(meshtastic_NodeEntry_init_zero);
-        fillNodeEntry(node, entries.back());
+    std::vector<std::unique_ptr<meshtastic_OnDemand>> packets;
+    auto newPacket = [&packets]() -> meshtastic_NodeIdLists & {
+        std::unique_ptr<meshtastic_OnDemand> onDemand(new meshtastic_OnDemand);
+        *onDemand = meshtastic_OnDemand_init_zero;
+        onDemand->which_variant = meshtastic_OnDemand_response_tag;
+        onDemand->variant.response.response_type = meshtastic_OnDemandType_RESPONSE_NODE_ID_LISTS;
+        onDemand->variant.response.which_response_data = meshtastic_OnDemandResponse_node_id_lists_tag;
+        onDemand->has_packet_index = true;
+        onDemand->packet_index = packets.size() + 1;
+        onDemand->has_packet_total = true;
+        packets.push_back(std::move(onDemand));
+        return packets.back()->variant.response.response_data.node_id_lists;
+    };
+    meshtastic_NodeIdLists *lists = &newPacket();
+    // Adds one item with [put] (false when its array is full) to the current packet, or to a new packet when it does not
+    // fit there; [undo] takes back an item that made the packet too large.
+    auto add = [&](auto put, auto undo) {
+        if (put(*lists)) {
+            if (fitsInPacket(*packets.back(), MAX_PACKET_SIZE))
+                return;
+            undo(*lists);
+        }
+        if (lists->favorite_ids_count + lists->ignored_ids_count + lists->flood_penalties_count == 0)
+            return; // larger than an empty packet: cannot happen for these small items, but never loop
+        lists = &newPacket();
+        put(*lists);
+    };
+    const pb_size_t idCap = sizeof(lists->favorite_ids) / sizeof(lists->favorite_ids[0]);
+    const pb_size_t penaltyCap = sizeof(lists->flood_penalties) / sizeof(lists->flood_penalties[0]);
+    for (uint32_t num : favorites) {
+        add(
+            [num, idCap](meshtastic_NodeIdLists &l) {
+                if (l.favorite_ids_count >= idCap)
+                    return false;
+                l.favorite_ids[l.favorite_ids_count++] = num;
+                return true;
+            },
+            [](meshtastic_NodeIdLists &l) { l.favorite_ids_count--; });
     }
-    return packNodeList(entries, meshtastic_OnDemandType_RESPONSE_NODES_FAVORITE);
+    for (uint32_t num : ignored) {
+        add(
+            [num, idCap](meshtastic_NodeIdLists &l) {
+                if (l.ignored_ids_count >= idCap)
+                    return false;
+                l.ignored_ids[l.ignored_ids_count++] = num;
+                return true;
+            },
+            [](meshtastic_NodeIdLists &l) { l.ignored_ids_count--; });
+    }
+    for (uint8_t i = 0; i < penalized; i++) {
+        meshtastic_FloodPenalty penalty = meshtastic_FloodPenalty_init_zero;
+        penalty.node_id = penalties[i].node;
+        penalty.penalty_secs = penalties[i].remainingSecs;
+        penalty.strikes = penalties[i].strikes;
+        add(
+            [penalty, penaltyCap](meshtastic_NodeIdLists &l) {
+                if (l.flood_penalties_count >= penaltyCap)
+                    return false;
+                l.flood_penalties[l.flood_penalties_count++] = penalty;
+                return true;
+            },
+            [](meshtastic_NodeIdLists &l) { l.flood_penalties_count--; });
+    }
+    for (auto &pkt : packets)
+        pkt->packet_total = packets.size();
+    return packets;
 }
 
 // fw+ 1375: one 190-byte packet held only 3-4 entries (long name, position, SNR and RSSI per node), so the rest of a list

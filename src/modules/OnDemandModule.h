@@ -42,8 +42,7 @@ class OnDemandModule : private concurrency::OSThread, public ProtobufModule<mesh
     bool fitsInPacket(const meshtastic_OnDemand &onDemand, size_t maxSize);
     std::vector<std::unique_ptr<meshtastic_OnDemand>> createSegmentedNodeList(bool directOnly = false);
     std::vector<std::unique_ptr<meshtastic_OnDemand>> createRecentNodeList();
-    std::vector<std::unique_ptr<meshtastic_OnDemand>> createIgnoredNodeList();  // fw+ 1377
-    std::vector<std::unique_ptr<meshtastic_OnDemand>> createFavoriteNodeList(); // fw+ 1377
+    std::vector<std::unique_ptr<meshtastic_OnDemand>> createNodeIdLists();      // fw+ 13716
     std::vector<std::unique_ptr<meshtastic_OnDemand>> packNodeList(const std::vector<meshtastic_NodeEntry> &entries,
                                                                    meshtastic_OnDemandType responseType);
     void fillNodeEntry(const meshtastic_NodeInfoLite *node, meshtastic_NodeEntry &entry);

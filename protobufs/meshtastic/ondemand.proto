@@ -103,12 +103,21 @@ message NodeEntry {
     int32 rx_rssi = 7;
     optional sfixed32 latitude_i = 8;
     optional sfixed32 longitude_i = 9;
-    // fw+ 1377 flood guard: seconds of penalty left (set only while the node is penalized)
-    optional uint32 flood_penalty_secs = 10;
-    // fw+ 1377 flood guard: penalties in a row (back to 0 after 6 h without one)
-    optional uint32 flood_strikes = 11;
-    // fw+ 1377: the node is on the ignore list (NodeDB or lora.ignore_incoming)
-    bool manually_ignored = 12;
+}
+
+// FW+ 13716: the whole favorite and ignored lists as node numbers only (about 40 per packet), with flood guard
+// penalties alongside. Another node gets them only with our admin key.
+message FloodPenalty {
+    fixed32 node_id = 1;
+    uint32 penalty_secs = 2;
+    uint32 strikes = 3;
+}
+
+message NodeIdLists {
+    repeated fixed32 favorite_ids = 1;
+    // Nodes ignored in NodeDB and the nodes in lora.ignore_incoming
+    repeated fixed32 ignored_ids = 2;
+    repeated FloodPenalty flood_penalties = 3;
 }
 
 message ExchangeEntry {
@@ -163,11 +172,9 @@ enum OnDemandType {
     // fw+ Broadcast Assist stats
     REQUEST_BROADCAST_ASSIST_STATS = 28;
     RESPONSE_BROADCAST_ASSIST_STATS = 29;
-    // fw+ 1377: ignored nodes (manual and flood guard) and favorite nodes, answered with node_list
-    REQUEST_NODES_IGNORED = 30;
-    RESPONSE_NODES_IGNORED = 31;
-    REQUEST_NODES_FAVORITE = 32;
-    RESPONSE_NODES_FAVORITE = 33;
+    // FW+ 13716: NodeIdLists (favorites, ignored, flood guard penalties); admin key needed
+    REQUEST_NODE_ID_LISTS = 30;
+    RESPONSE_NODE_ID_LISTS = 31;
     // fw+ 13711: the request needs the requester's key in our admin keys (routing table; from 13713 also routing errors, packet log, Broadcast Assist), not answered
     RESPONSE_NOT_AUTHORIZED = 34;
 }
@@ -193,6 +200,8 @@ message OnDemandResponse {
         NoiseFloorHistory noise_floor_history=13;
         // fw+ Broadcast Assist stats response
         BroadcastAssistStats broadcast_assist_stats=14;
+        // fw+ 13716 full favorite / ignored lists
+        NodeIdLists node_id_lists=16;
     }
     // fw+ 13713: with RESPONSE_NOT_AUTHORIZED, the request type that was refused
     OnDemandType refused_request = 15;

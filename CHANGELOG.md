@@ -4,6 +4,10 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
+## Build 13716 (2026-12-07)
+- OnDemand `REQUEST_NODE_ID_LISTS` (30) is answered with `RESPONSE_NODE_ID_LISTS` (31) and the new `NodeIdLists` (`OnDemandResponse` field 16): the whole favorite list (our own node left out) and the whole ignored list (NodeDB ignore flag plus `lora.ignore_incoming`) as node numbers only, about 40 per packet over as many packets as needed, with the flood guard penalties (`FloodPenalty`: node, seconds left, strikes) alongside. Another node gets the lists only when its request is signed with one of our admin keys (otherwise `RESPONSE_NOT_AUTHORIZED`); our own phone always gets them. The Mesh+ 137 app (from 2.8.5-137.23) shows them on its new Favorites and ignored screen, which also adds and removes nodes.
+- The 20-node favorite and ignored lists of build 1377 (request types 30–33 with `NodeEntry` fields 10–12) are removed; their numbers now belong to the new lists.
+
 ## Build 13715 (2026-12-06)
 - nRF52 nodes report their bootloader version in `DeviceMetadata` field 19 `bootloader_version` (packed `major << 16 | minor << 8 | patch`, read by the Adafruit core from `NRF_TIMER2->CC[0]` where the bootloader leaves it), the same field as upstream Meshtastic. Meshtastic nRF52 Bootloader releases before 2.6.0 and stock Adafruit 0.9.2 report 0.9.2; other boards report 0. With it the Mesh+ 137 app (from 2.8.5-137.21) shows the installed bootloader and offers the bootloader update over Bluetooth on boards it has a verified package for.
 - Airtime limits as in stock Meshtastic by default: the FW+ extra allowances `additional_txutil` (was +5 on top of the region duty cycle) and `additional_chutil` (was 10) default to 0. Nodes keep the values they already have; set them to 0 in the app to return to the stock limits.
