@@ -17,6 +17,8 @@
 //   - A bad or malformed signature drops the packet in every mode.
 //   - Balanced and Strict refuse an unsigned identity update from a known signer, except on an
 //     AES-CCM channel (NodeDB::refusesUnsignedIdentity); Compatible accepts it.
+//   - An encrypted unicast from a sender whose key we do not hold is answered with PKI_UNKNOWN_PUBKEY, once per
+//     sender and id, and nothing else; every other undecodable frame is dropped silently.
 // The regressions guarded are both directions of each rule: signatures spent where they buy nothing
 // (Compatible, CCM), and unsigned traffic dropped or trusted where the rule says otherwise.
 //
@@ -206,12 +208,18 @@ class AuthPipelineRouter : public ReliableRouter
 class AuthPipelineRoutingModule : public RoutingModule
 {
   public:
-    void sendAckNak(meshtastic_Routing_Error, NodeNum, PacketId, ChannelIndex, uint8_t = 0, bool = false,
+    void sendAckNak(meshtastic_Routing_Error error, NodeNum to, PacketId idFrom, ChannelIndex, uint8_t = 0, bool = false,
                     const meshtastic_MeshPacket * = nullptr) override
     {
         ackCalls++;
+        lastAckNak = {error, to, idFrom};
     }
     uint32_t ackCalls = 0;
+    struct AckNak {
+        meshtastic_Routing_Error error;
+        NodeNum to;
+        PacketId idFrom;
+    } lastAckNak{};
 };
 
 class AuthPipelineModule : public SinglePortModule
