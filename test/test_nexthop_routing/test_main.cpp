@@ -95,6 +95,8 @@ class NextHopRouterTestShim : public NextHopRouter
     using NextHopRouter::noteRouteFailure;
     using NextHopRouter::noteRouteLearned;
     using NextHopRouter::noteRouteSuccess;
+    using NextHopRouter::offerBackupNextHop;
+    using NextHopRouter::retireRoute;
     using NextHopRouter::perhapsRebroadcast;
     using NextHopRouter::relayOpaquePacket;
     using Router::shouldDecrementHopLimit; // protected in Router
@@ -148,8 +150,7 @@ class NextHopRouterTestShim : public NextHopRouter
 
     void resetRouteHealthForTest()
     {
-        for (auto &h : routeHealth)
-            h = RouteHealth{};
+        clearAllRouteHealth();
     }
 };
 
@@ -329,7 +330,7 @@ static MockRadioInterface *installMockIface()
 
 static constexpr uint32_t TTL = NextHopRouter::ROUTE_TTL_MSEC;
 static constexpr uint8_t THRESH = NextHopRouter::ROUTE_FAILURE_THRESHOLD;
-static constexpr uint8_t HEALTH_MAX = NextHopRouter::ROUTE_HEALTH_MAX;
+static constexpr uint16_t HEALTH_MAX = NextHopRouter::ROUTE_HEALTH_MAX;
 
 // Helper: a decoded packet whose hops-away is `hopsAway`, relayed by last byte `relay`.
 static meshtastic_MeshPacket makeRelayedPacket(uint8_t relay, uint8_t hopsAway)
@@ -577,9 +578,14 @@ void test_getnexthop_decays_stale_route(void)
     // ...but the health record is older than the TTL, so the route should decay to flooding.
     shim->noteRouteLearned(DEST, 0xAB, millis() - (TTL + 5000));
     TEST_ASSERT_FALSE(shim->getNextHop(DEST, 0x11).has_value());
-    // Decay also clears the persisted next_hop and the RAM health record.
+    // Decay clears the persisted next_hop and the learned hop; fw+ 13717: the record stays, with the hop that only
+    // aged out kept as its confirmed backup.
     TEST_ASSERT_EQUAL_HEX8(NO_NEXT_HOP_PREFERENCE, mockNodeDB->getMeshNode(DEST)->next_hop);
-    TEST_ASSERT_NULL(shim->findRouteHealth(DEST));
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    TEST_ASSERT_NOT_NULL(h);
+    TEST_ASSERT_EQUAL_HEX8(NO_NEXT_HOP_PREFERENCE, h->lastNextHop);
+    TEST_ASSERT_EQUAL_HEX8(0xAB, h->backupNextHop);
+    TEST_ASSERT_EQUAL_UINT8(BACKUP_CONFIRMED, h->backupKind);
 }
 
 // ===========================================================================
@@ -669,7 +675,7 @@ void test_health_clear(void)
 void test_health_lru_eviction_bounds_table(void)
 {
     // Fill every slot with increasing learn times, then add one more: the oldest must be evicted.
-    for (uint8_t i = 0; i < HEALTH_MAX; i++)
+    for (uint16_t i = 0; i < HEALTH_MAX; i++)
         shim->noteRouteLearned(0x1000 + i, 0xAB, 1000 + (uint32_t)i * 1000);
     NodeNum oldest = 0x1000;
     TEST_ASSERT_NOT_NULL(shim->findRouteHealth(oldest));
@@ -695,6 +701,101 @@ void test_health_success_never_stores_zero_sentinel(void)
     RouteHealth *h = shim->findRouteHealth(DEST);
     TEST_ASSERT_NOT_NULL(h);
     TEST_ASSERT_NOT_EQUAL_UINT32(0u, h->learnedAtMsec);
+}
+
+// ===========================================================================
+// Group 3b - backup next hop rules (fw+ 13717)
+// ===========================================================================
+
+static constexpr uint32_t CONFIRMED_HOLD = NextHopRouter::BACKUP_CONFIRMED_HOLD_MSEC;
+static constexpr uint32_t OBSERVED_HOLD = NextHopRouter::BACKUP_OBSERVED_HOLD_MSEC;
+
+void test_backup_relearn_makes_old_hop_confirmed(void)
+{
+    shim->noteRouteLearned(DEST, 0xAB, 1000);
+    shim->noteRouteLearned(DEST, 0xCD, 2000);
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    TEST_ASSERT_EQUAL_HEX8(0xAB, h->backupNextHop);
+    TEST_ASSERT_EQUAL_UINT8(BACKUP_CONFIRMED, h->backupKind);
+}
+
+void test_backup_retire_aged_keeps_hop_as_backup(void)
+{
+    shim->noteRouteLearned(DEST, 0xAB, 1000);
+    shim->retireRoute(DEST, 1000 + TTL);
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    TEST_ASSERT_EQUAL_HEX8(NO_NEXT_HOP_PREFERENCE, h->lastNextHop);
+    TEST_ASSERT_EQUAL_HEX8(0xAB, h->backupNextHop);
+    // Relearning another hop keeps it.
+    shim->noteRouteLearned(DEST, 0xCD, 2000 + TTL);
+    TEST_ASSERT_EQUAL_HEX8(0xCD, h->lastNextHop);
+    TEST_ASSERT_EQUAL_HEX8(0xAB, h->backupNextHop);
+}
+
+void test_backup_retire_failed_hop_is_not_backup(void)
+{
+    shim->noteRouteLearned(DEST, 0xAB, 1000);
+    shim->offerBackupNextHop(*shim->findRouteHealth(DEST), 0xCD, BACKUP_OBSERVED, 2, 1000);
+    for (uint8_t i = 0; i < THRESH; i++)
+        shim->noteRouteFailure(DEST);
+    shim->retireRoute(DEST, 2000);
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    TEST_ASSERT_EQUAL_HEX8(0xCD, h->backupNextHop); // the other backup survives the failed hop
+}
+
+void test_backup_observed_does_not_displace_fresh_confirmed(void)
+{
+    shim->noteRouteLearned(DEST, 0xAB, 1000);
+    shim->noteRouteLearned(DEST, 0xCD, 1000); // 0xAB confirmed backup at 1000
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    shim->offerBackupNextHop(*h, 0xEF, BACKUP_OBSERVED, 0, 1000 + CONFIRMED_HOLD - 1);
+    TEST_ASSERT_EQUAL_HEX8(0xAB, h->backupNextHop);
+    shim->offerBackupNextHop(*h, 0xEF, BACKUP_OBSERVED, 0, 1000 + CONFIRMED_HOLD);
+    TEST_ASSERT_EQUAL_HEX8(0xEF, h->backupNextHop);
+    TEST_ASSERT_EQUAL_UINT8(BACKUP_OBSERVED, h->backupKind);
+}
+
+void test_backup_seen_again_refreshes_confirmed_hold(void)
+{
+    shim->noteRouteLearned(DEST, 0xAB, 1000);
+    shim->noteRouteLearned(DEST, 0xCD, 1000);
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    const uint32_t later = 1000 + CONFIRMED_HOLD - 10;
+    shim->offerBackupNextHop(*h, 0xAB, BACKUP_OBSERVED, 1, later); // the backup relayed again
+    TEST_ASSERT_EQUAL_UINT8(BACKUP_CONFIRMED, h->backupKind);    // keeps its kind
+    shim->offerBackupNextHop(*h, 0xEF, BACKUP_OBSERVED, 0, 1000 + CONFIRMED_HOLD + 10);
+    TEST_ASSERT_EQUAL_HEX8(0xAB, h->backupNextHop); // the hold counts from the refresh
+}
+
+void test_backup_observed_needs_fewer_hops_or_age(void)
+{
+    shim->noteRouteLearned(DEST, 0xAB, 1000);
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    shim->offerBackupNextHop(*h, 0xCD, BACKUP_OBSERVED, 2, 1000);
+    shim->offerBackupNextHop(*h, 0xEF, BACKUP_OBSERVED, 2, 2000); // same hops, fresh: no flap
+    TEST_ASSERT_EQUAL_HEX8(0xCD, h->backupNextHop);
+    shim->offerBackupNextHop(*h, 0xEF, BACKUP_OBSERVED, 1, 3000); // fewer hops wins
+    TEST_ASSERT_EQUAL_HEX8(0xEF, h->backupNextHop);
+    shim->offerBackupNextHop(*h, 0xCD, BACKUP_OBSERVED, 3, 3000 + OBSERVED_HOLD); // the current one is old
+    TEST_ASSERT_EQUAL_HEX8(0xCD, h->backupNextHop);
+}
+
+void test_backup_confirmed_replaces_observed(void)
+{
+    shim->noteRouteLearned(DEST, 0xAB, 1000);
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    shim->offerBackupNextHop(*h, 0xCD, BACKUP_OBSERVED, 0, 1000);
+    shim->offerBackupNextHop(*h, 0xEF, BACKUP_CONFIRMED, 3, 1500);
+    TEST_ASSERT_EQUAL_HEX8(0xEF, h->backupNextHop);
+    TEST_ASSERT_EQUAL_UINT8(BACKUP_CONFIRMED, h->backupKind);
+}
+
+void test_backup_never_the_main_hop(void)
+{
+    shim->noteRouteLearned(DEST, 0xAB, 1000);
+    RouteHealth *h = shim->findRouteHealth(DEST);
+    shim->offerBackupNextHop(*h, 0xAB, BACKUP_CONFIRMED, 0, 1000);
+    TEST_ASSERT_EQUAL_HEX8(NO_NEXT_HOP_PREFERENCE, h->backupNextHop);
 }
 
 // ===========================================================================
@@ -1120,6 +1221,18 @@ void setup()
     RUN_TEST(test_health_lru_eviction_bounds_table);
     RUN_TEST(test_health_learn_never_stores_zero_sentinel);
     RUN_TEST(test_health_success_never_stores_zero_sentinel);
+
+    printf("
+=== backup next hop rules (fw+ 13717) ===
+");
+    RUN_TEST(test_backup_relearn_makes_old_hop_confirmed);
+    RUN_TEST(test_backup_retire_aged_keeps_hop_as_backup);
+    RUN_TEST(test_backup_retire_failed_hop_is_not_backup);
+    RUN_TEST(test_backup_observed_does_not_displace_fresh_confirmed);
+    RUN_TEST(test_backup_seen_again_refreshes_confirmed_hold);
+    RUN_TEST(test_backup_observed_needs_fewer_hops_or_age);
+    RUN_TEST(test_backup_confirmed_replaces_observed);
+    RUN_TEST(test_backup_never_the_main_hop);
 
     printf("\n=== shouldDecrementHopLimit (M2 site 4) ===\n");
     RUN_TEST(test_hoplimit_preserve_unique_favorite_router);

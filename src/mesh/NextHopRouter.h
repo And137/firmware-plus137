@@ -62,7 +62,17 @@ struct RouteHealth {
     uint8_t lastNextHop = NO_NEXT_HOP_PREFERENCE; ///< the relay byte this health refers to
     /// fw+ 13712: the previous working relay byte, tried once before the final flood when lastNextHop fails.
     uint8_t backupNextHop = NO_NEXT_HOP_PREFERENCE;
+    /// fw+ 13717: where the backup came from (BackupKind). A confirmed one carried traffic for `dest`; an observed
+    /// one only relayed a packet from `dest` to us.
+    uint8_t backupKind = 0;
+    /// fw+ 13717: hops the packet that showed the backup had taken from `dest` (0xFF unknown).
+    uint8_t backupHops = 0xFF;
+    /// fw+ 13717: millis() when the backup was set or last seen working again.
+    uint32_t backupAtMsec = 0;
 };
+
+/// fw+ 13717: RouteHealth::backupKind values, weakest first.
+enum BackupKind : uint8_t { BACKUP_NONE = 0, BACKUP_OBSERVED = 1, BACKUP_CONFIRMED = 2 };
 
 // M4 (optional, off by default): when a route is not proven healthy, fall back to flooding one retry
 // earlier instead of spending a second directed attempt. Trades airtime for recovery latency on dense
@@ -90,6 +100,7 @@ class NextHopRouter : public FloodingRouter
      *
      */
     NextHopRouter();
+    ~NextHopRouter();
 
     /// fw+ 1377: forget every learned next hop (NodeDB next_hop and RAM route health). Returns how many nodes had one.
     /// The caller saves the NodeDB.
@@ -113,8 +124,15 @@ class NextHopRouter : public FloodingRouter
     /// hop of its destination (when the destination is in the NodeDB) and forgets the manual route failures.
     void applyManualRoutes();
 
-    /// fw+: next-hop snapshot. develop keeps next hops per node in NodeDB (no DV-ETX cost), so every node with a
-    /// known next hop is listed. Age and backup come from the RAM route health when it still matches the hop.
+    /// fw+ 13717: a next hop learned outside the router (traceroute) goes through the same route health as one learned
+    /// from an ACK: it gets a record and ages out, and the working hop it replaces becomes the backup.
+    void noteRouteLearnedElsewhere(NodeNum dest, uint8_t nextHop);
+    /// fw+ 13717: a reply from `p.from` reached us through `p.relay_node`, which the reply's own route did not name:
+    /// offer that neighbor as a confirmed backup (the main hop is left alone).
+    void noteReplyRelayedElsewhere(const meshtastic_MeshPacket &p) { observeBackupCandidate(&p, /*confirmed=*/true); }
+
+    /// fw+: next-hop snapshot: permanent manual entries, then every node with a next hop in the NodeDB. Age and backup
+    /// come from the RAM route health when it still matches the hop.
     std::vector<PublicRouteEntry> getRouteSnapshot();
 
     /**
@@ -144,7 +162,16 @@ class NextHopRouter : public FloodingRouter
     constexpr static uint8_t NUM_RELIABLE_UNICAST_ATTEMPTS = 5;
 
     // M3: bounded RAM route-health table (reuse-oldest eviction, like PacketHistory)
-    constexpr static uint8_t ROUTE_HEALTH_MAX = 32;              // ~12B/slot -> ~384B
+    // fw+ 13717: boards with PSRAM keep far more records (they live in PSRAM); the rest keep 32 (~20B/slot -> ~640B).
+#if (defined(ARCH_ESP32) && defined(BOARD_HAS_PSRAM)) || defined(ARCH_PORTDUINO)
+    constexpr static uint16_t ROUTE_HEALTH_MAX = 256;
+#else
+    constexpr static uint16_t ROUTE_HEALTH_MAX = 32;
+#endif
+    // fw+ 13717: a passively observed backup never replaces a confirmed one younger than this...
+    constexpr static uint32_t BACKUP_CONFIRMED_HOLD_MSEC = 30UL * 60 * 1000;
+    // ...and replaces another observed one only over fewer hops, or once that one is older than this.
+    constexpr static uint32_t BACKUP_OBSERVED_HOLD_MSEC = 5UL * 60 * 1000;
     constexpr static uint32_t ROUTE_TTL_MSEC = 30UL * 60 * 1000; // re-discover a route unconfirmed for 30 min
     constexpr static uint8_t ROUTE_FAILURE_THRESHOLD = 3;        // consecutive un-ACKed directed deliveries -> dead
 
@@ -157,9 +184,10 @@ class NextHopRouter : public FloodingRouter
     std::map<GlobalPacketId, PendingPacket> pending; // std::map keeps the libstdc++ hashtable out of small images
 
     /**
-     * Per-destination route health (M3). Bounded array, reuse-oldest eviction. RAM-only.
+     * Per-destination route health (M3). Bounded array, reuse-oldest eviction. RAM-only (PSRAM where there is
+     * some, fw+ 13717); ROUTE_HEALTH_MAX records, allocated in the constructor.
      */
-    RouteHealth routeHealth[ROUTE_HEALTH_MAX] = {};
+    RouteHealth *routeHealth = nullptr;
 
     /**
      * Recently-seen opaque (undecryptable) frames, keyed on the outer (from,id) header. A second,
@@ -245,6 +273,17 @@ class NextHopRouter : public FloodingRouter
     bool isRouteStale(const RouteHealth &h, uint32_t now) const;
     /// Forget any health record for `dest`.
     void clearRouteHealth(NodeNum dest);
+    /// Forget every health record.
+    void clearAllRouteHealth();
+    /// fw+ 13717: the learned hop of `dest` aged out or failed out; drop it but keep the record's backup. A hop that
+    /// only aged out (no failures past the threshold) becomes the confirmed backup.
+    void retireRoute(NodeNum dest, uint32_t now);
+    /// fw+ 13717: offer `hop` as the backup of `h` under the backup priority rules.
+    void offerBackupNextHop(RouteHealth &h, uint8_t hop, uint8_t kind, uint8_t hops, uint32_t now);
+    /// fw+ 13717: a packet from `p->from` reached us through the direct neighbor `p->relay_node`: offer that neighbor
+    /// as an observed backup, for a node we route to already (a record for it is claimed only in a free slot). ACK/replies relayed by a neighbor that did not carry the original are offered as
+    /// confirmed instead (they came back after a flood).
+    void observeBackupCandidate(const meshtastic_MeshPacket *p, bool confirmed);
     /// fw+ 13712: on the final retry, send once via the route's backup hop (and promote it) before flooding.
     /// @return true if the backup try was sent; false leaves the normal flood fallback to run.
     bool tryBackupNextHop(PendingPacket &pending);

@@ -122,8 +122,7 @@ class ReliableRouterTestShim : public ReliableRouter
 
     void resetRouteHealthForTest()
     {
-        for (auto &h : routeHealth)
-            h = RouteHealth{};
+        clearAllRouteHealth();
     }
 };
 

@@ -5,6 +5,7 @@
 #include "graphics/Screen.h"
 #include "graphics/ScreenFonts.h"
 #include "graphics/SharedUIDisplay.h"
+#include "mesh/NextHopRouter.h"
 #include "mesh/Router.h"
 #include "meshUtils.h"
 #include <vector>
@@ -312,6 +313,9 @@ void TraceRouteModule::updateNextHops(const meshtastic_MeshPacket &p, meshtastic
         // corroborate an RF route either.
         if (p.relay_node == NO_RELAY_NODE || nextHopByte != p.relay_node) {
             LOG_DEBUG("Ignore traceroute next-hop 0x%02x, relayed by 0x%02x", nextHopByte, p.relay_node);
+            // fw+ 13717: the neighbor that did relay the reply still reaches its sender: a backup, never the main hop.
+            if (router && p.relay_node != NO_RELAY_NODE)
+                static_cast<NextHopRouter *>(router)->noteReplyRelayedElsewhere(p);
             return;
         }
 
@@ -337,6 +341,9 @@ void TraceRouteModule::maybeSetNextHop(NodeNum target, uint8_t nextHopByte)
         LOG_INFO("Update next-hop for 0x%08x to 0x%02x via traceroute", target, nextHopByte);
         node->next_hop = nextHopByte;
     }
+    // fw+ 13717: keep the route health in step (age, ageing out, the replaced hop as the backup), as for an ACK.
+    if (router)
+        static_cast<NextHopRouter *>(router)->noteRouteLearnedElsewhere(target, nextHopByte);
 
 #if HAS_TRAFFIC_MANAGEMENT
     // Mirror into the TMM overflow cache. Traceroute is the highest-confidence
