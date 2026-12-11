@@ -1035,6 +1035,50 @@ void NextHopRouter::sanitizeManualRoutes(meshtastic_ModuleConfig_ManualRoutesCon
     cfg.routes_count = kept;
 }
 
+void NextHopRouter::fillManualRoutesPage(meshtastic_ModuleConfig_ManualRoutesConfig &out, uint32_t offset)
+{
+    out = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero;
+    const uint32_t total = moduleConfig.has_manual_routes ? moduleConfig.manual_routes.routes_count : 0;
+    out.max_routes = MANUAL_ROUTES_MAX;
+    out.total = total;
+    out.offset = offset;
+    for (uint32_t i = offset; i < total && out.routes_count < MANUAL_ROUTES_PAGE; i++)
+        out.routes[out.routes_count++] = moduleConfig.manual_routes.routes[i];
+}
+
+NextHopRouter::ManualUpload NextHopRouter::receiveManualRoutes(const meshtastic_ModuleConfig_ManualRoutesConfig &chunk)
+{
+    const uint32_t now = Time::skipZero(Time::stampMillis());
+    if (chunk.offset == 0) {
+        manualUpload.clear(); // a new upload (or a whole list in one chunk)
+    } else if (chunk.offset > manualUpload.size() || (uint32_t)(now - manualUploadAtMsec) > MANUAL_ROUTES_UPLOAD_TIMEOUT_MSEC) {
+        LOG_WARN("Manual next hops: chunk at %u does not follow the %u collected; upload dropped", (unsigned)chunk.offset,
+                 (unsigned)manualUpload.size());
+        manualUpload.clear();
+        manualUpload.shrink_to_fit();
+        return ManualUpload::Dropped;
+    } else {
+        manualUpload.resize(chunk.offset); // a chunk sent again replaces the one collected from that offset on
+    }
+    for (pb_size_t i = 0; i < chunk.routes_count && manualUpload.size() < MANUAL_ROUTES_MAX; i++)
+        manualUpload.push_back(chunk.routes[i]);
+    manualUploadAtMsec = now;
+    if (chunk.more)
+        return ManualUpload::Collected;
+
+    auto &cfg = moduleConfig.manual_routes;
+    cfg = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero; // the limit, total, offset and flag are never stored
+    for (const auto &r : manualUpload)
+        cfg.routes[cfg.routes_count++] = r;
+    manualUpload.clear();
+    manualUpload.shrink_to_fit();
+    sanitizeManualRoutes(cfg);
+    moduleConfig.has_manual_routes = true;
+    LOG_INFO("Manual next hops: list replaced, %u entries", (unsigned)cfg.routes_count);
+    applyManualRoutes();
+    return ManualUpload::Applied;
+}
+
 void NextHopRouter::applyManualRoutes()
 {
     for (auto &m : manualHealth)

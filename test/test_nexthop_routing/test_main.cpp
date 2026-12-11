@@ -799,6 +799,127 @@ void test_backup_never_the_main_hop(void)
 }
 
 // ===========================================================================
+// Group 3c - manual next hop list in chunks and pages (fw+ 13718)
+// ===========================================================================
+
+using ManualCfg = meshtastic_ModuleConfig_ManualRoutesConfig;
+
+// A chunk of `count` permanent entries to 0x2000 + n via 0x0B0B0B0B, starting at dest `firstDest`.
+static ManualCfg manualChunk(uint32_t offset, bool more, uint32_t firstDest, uint8_t count)
+{
+    ManualCfg c = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero;
+    c.offset = offset;
+    c.more = more;
+    for (uint8_t i = 0; i < count; i++) {
+        c.routes[i].dest = firstDest + i;
+        c.routes[i].next_hop = 0x0B0B0B0B;
+        c.routes[i].permanent = true;
+    }
+    c.routes_count = count;
+    return c;
+}
+
+static void manualListReset()
+{
+    ManualCfg empty = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero;
+    shim->receiveManualRoutes(empty); // a whole, empty list in one chunk
+}
+
+void test_manual_single_chunk_replaces_list(void)
+{
+    manualListReset();
+    shim->receiveManualRoutes(manualChunk(0, false, 0x2000, 5));
+    TEST_ASSERT_TRUE(moduleConfig.has_manual_routes);
+    TEST_ASSERT_EQUAL_UINT(5, moduleConfig.manual_routes.routes_count);
+    shim->receiveManualRoutes(manualChunk(0, false, 0x3000, 2));
+    TEST_ASSERT_EQUAL_UINT(2, moduleConfig.manual_routes.routes_count);
+    TEST_ASSERT_EQUAL_HEX32(0x3000, moduleConfig.manual_routes.routes[0].dest);
+}
+
+void test_manual_chunks_apply_only_when_the_last_arrives(void)
+{
+    manualListReset();
+    shim->receiveManualRoutes(manualChunk(0, false, 0x1000, 2)); // the list the node holds
+    TEST_ASSERT_TRUE(shim->receiveManualRoutes(manualChunk(0, true, 0x2000, 12)) == NextHopRouter::ManualUpload::Collected);
+    shim->receiveManualRoutes(manualChunk(12, true, 0x200C, 12));
+    TEST_ASSERT_EQUAL_UINT(2, moduleConfig.manual_routes.routes_count); // untouched while chunks are collected
+    TEST_ASSERT_EQUAL_HEX32(0x1000, moduleConfig.manual_routes.routes[0].dest);
+    TEST_ASSERT_TRUE(shim->receiveManualRoutes(manualChunk(24, false, 0x2018, 8)) == NextHopRouter::ManualUpload::Applied);
+    TEST_ASSERT_EQUAL_UINT(NextHopRouter::MANUAL_ROUTES_MAX, moduleConfig.manual_routes.routes_count);
+    TEST_ASSERT_EQUAL_HEX32(0x2000, moduleConfig.manual_routes.routes[0].dest);
+    TEST_ASSERT_EQUAL_HEX32(0x2000 + 31, moduleConfig.manual_routes.routes[31].dest);
+}
+
+void test_manual_chunk_out_of_order_drops_the_upload(void)
+{
+    manualListReset();
+    shim->receiveManualRoutes(manualChunk(0, false, 0x1000, 2));
+    shim->receiveManualRoutes(manualChunk(0, true, 0x2000, 12));
+    TEST_ASSERT_TRUE(shim->receiveManualRoutes(manualChunk(24, false, 0x2018, 8)) ==
+                     NextHopRouter::ManualUpload::Dropped); // 12 are missing
+    TEST_ASSERT_EQUAL_UINT(2, moduleConfig.manual_routes.routes_count);
+    TEST_ASSERT_TRUE(shim->receiveManualRoutes(manualChunk(12, false, 0x200C, 4)) ==
+                     NextHopRouter::ManualUpload::Dropped); // the dropped upload is gone for good
+    TEST_ASSERT_EQUAL_UINT(2, moduleConfig.manual_routes.routes_count);
+    TEST_ASSERT_EQUAL_HEX32(0x1000, moduleConfig.manual_routes.routes[0].dest);
+}
+
+void test_manual_chunk_sent_again_replaces_the_collected_one(void)
+{
+    manualListReset();
+    shim->receiveManualRoutes(manualChunk(0, true, 0x2000, 12));
+    shim->receiveManualRoutes(manualChunk(12, true, 0x4000, 12)); // lost ack: the app sends it again, now with others
+    shim->receiveManualRoutes(manualChunk(12, true, 0x200C, 12));
+    shim->receiveManualRoutes(manualChunk(24, false, 0x2018, 0));
+    TEST_ASSERT_EQUAL_UINT(24, moduleConfig.manual_routes.routes_count);
+    TEST_ASSERT_EQUAL_HEX32(0x200C, moduleConfig.manual_routes.routes[12].dest);
+}
+
+void test_manual_list_keeps_the_last_entry_per_destination(void)
+{
+    manualListReset();
+    ManualCfg c = manualChunk(0, false, 0x2000, 2);
+    c.routes[1].dest = 0x2000;
+    c.routes[1].next_hop = 0x0C0C0C0C;
+    shim->receiveManualRoutes(c);
+    TEST_ASSERT_EQUAL_UINT(1, moduleConfig.manual_routes.routes_count);
+    TEST_ASSERT_EQUAL_HEX32(0x0C0C0C0C, moduleConfig.manual_routes.routes[0].next_hop);
+}
+
+void test_manual_page_reports_limit_total_and_offset(void)
+{
+    manualListReset();
+    shim->receiveManualRoutes(manualChunk(0, true, 0x2000, 12));
+    shim->receiveManualRoutes(manualChunk(12, true, 0x200C, 12));
+    shim->receiveManualRoutes(manualChunk(24, false, 0x2018, 6));
+    ManualCfg page;
+    NextHopRouter::fillManualRoutesPage(page, 0);
+    TEST_ASSERT_EQUAL_UINT(NextHopRouter::MANUAL_ROUTES_PAGE, page.routes_count);
+    TEST_ASSERT_EQUAL_UINT(30, page.total);
+    TEST_ASSERT_EQUAL_UINT(NextHopRouter::MANUAL_ROUTES_MAX, page.max_routes);
+    TEST_ASSERT_EQUAL_UINT(0, page.offset);
+    TEST_ASSERT_EQUAL_HEX32(0x2000, page.routes[0].dest);
+    NextHopRouter::fillManualRoutesPage(page, 24);
+    TEST_ASSERT_EQUAL_UINT(6, page.routes_count);
+    TEST_ASSERT_EQUAL_UINT(24, page.offset);
+    TEST_ASSERT_EQUAL_HEX32(0x2018, page.routes[0].dest);
+    NextHopRouter::fillManualRoutesPage(page, 30);
+    TEST_ASSERT_EQUAL_UINT(0, page.routes_count);
+    TEST_ASSERT_EQUAL_UINT(30, page.total);
+}
+
+void test_manual_page_of_an_unset_list_is_empty(void)
+{
+    moduleConfig.has_manual_routes = false;
+    moduleConfig.manual_routes = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero;
+    ManualCfg page;
+    NextHopRouter::fillManualRoutesPage(page, 0);
+    TEST_ASSERT_EQUAL_UINT(0, page.routes_count);
+    TEST_ASSERT_EQUAL_UINT(0, page.total);
+    TEST_ASSERT_EQUAL_UINT(NextHopRouter::MANUAL_ROUTES_MAX, page.max_routes);
+}
+
+// ===========================================================================
 // Group 4 - shouldDecrementHopLimit favorite-router resolution (M2, site 4)
 // ===========================================================================
 
@@ -1233,6 +1354,17 @@ void setup()
     RUN_TEST(test_backup_observed_needs_fewer_hops_or_age);
     RUN_TEST(test_backup_confirmed_replaces_observed);
     RUN_TEST(test_backup_never_the_main_hop);
+
+    printf("
+=== manual next hop list: chunks and pages (fw+ 13718) ===
+");
+    RUN_TEST(test_manual_single_chunk_replaces_list);
+    RUN_TEST(test_manual_chunks_apply_only_when_the_last_arrives);
+    RUN_TEST(test_manual_chunk_out_of_order_drops_the_upload);
+    RUN_TEST(test_manual_chunk_sent_again_replaces_the_collected_one);
+    RUN_TEST(test_manual_list_keeps_the_last_entry_per_destination);
+    RUN_TEST(test_manual_page_reports_limit_total_and_offset);
+    RUN_TEST(test_manual_page_of_an_unset_list_is_empty);
 
     printf("\n=== shouldDecrementHopLimit (M2 site 4) ===\n");
     RUN_TEST(test_hoplimit_preserve_unique_favorite_router);

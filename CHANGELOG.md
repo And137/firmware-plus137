@@ -4,6 +4,14 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
+## Build 13718 (2026-12-11)
+- The boot screen shows a smaller "M+" mark instead of the Meshtastic logo, which overlapped the top line of text; it now sits centred between that line and the title.
+- Manual next hops: up to 32 entries (was 10), the same on every board. The module config section `manual_routes` reports how many entries the build keeps (`max_routes`, field 2) and how many it holds (`total`, field 3) in every answer; both are ignored when saving. One admin message holds only 233 bytes, so lists longer than 12 entries travel in parts:
+  - read: `get_module_config` with the raw type 1000 + n returns the page that starts at entry n (12 entries per page, `offset` field 4 says where it starts); type 137 is page 0;
+  - write: the app sends chunks of 12 with `offset` and `more` (fields 4 and 5); the node collects them and applies and saves the whole list with the last chunk. A chunk that does not follow the previous one, or a collection abandoned for 60 seconds, is dropped and answered with an error.
+- A list of up to 12 entries is still one plain message, so apps from builds 13714-13717 keep working with it; with a longer list they see and save only the first page. Update the app to Mesh+ 137 from 2.8.5-137.27.
+- The limit is the same on boards with and without PSRAM: the node's FromRadio message must stay under 512 bytes, which a bigger static list would break.
+
 ## Build 13717 (2026-12-08)
 - Backup next hops are found far more often. Up to 13716 a route got a backup only when an ACK taught a different next hop while the old one still worked, which a settled route almost never does, and a route that aged out or failed lost its backup with it. Now:
   - a packet from a node we hold a route to, relayed to us by a direct neighbor other than the next hop, offers that neighbor as an observed backup (only when its last byte names one neighbor, and not when it got the packet from us);

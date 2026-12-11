@@ -72,7 +72,7 @@ PB_BIND(meshtastic_ModuleConfig_NodeModAdminConfig, meshtastic_ModuleConfig_Node
 PB_BIND(meshtastic_ModuleConfig_BroadcastAssistConfig, meshtastic_ModuleConfig_BroadcastAssistConfig, AUTO)
 
 
-PB_BIND(meshtastic_ModuleConfig_ManualRoutesConfig, meshtastic_ModuleConfig_ManualRoutesConfig, AUTO)
+PB_BIND(meshtastic_ModuleConfig_ManualRoutesConfig, meshtastic_ModuleConfig_ManualRoutesConfig, 2)
 
 
 PB_BIND(meshtastic_ModuleConfig_ManualRoutesConfig_Route, meshtastic_ModuleConfig_ManualRoutesConfig_Route, AUTO)

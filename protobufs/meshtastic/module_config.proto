@@ -1524,7 +1524,10 @@ message ModuleConfig {
     repeated uint32 allowed_ports = 8;
   }
 
-  // fw+ 13714: next hops assigned by hand, up to 10 entries. Saved without a reboot.
+  // fw+ 13714: next hops assigned by hand. Saved without a reboot. From 13718 the list can be longer than one admin
+  // message holds (233 bytes, about 15 entries): the node reports how many entries it keeps (max_routes) and how many
+  // it holds (total), a get_module_config_request of 1000 + n returns the page that starts at entry n (type 137 is page
+  // 0), and a set_module_config sends the list in chunks (offset, more).
   message ManualRoutesConfig {
     message Route {
       // Destination node number
@@ -1536,6 +1539,15 @@ message ModuleConfig {
       bool permanent = 3;
     }
     repeated Route routes = 1;
+    // fw+ 13718, read-only (ignored in a set): how many entries this build keeps. 0: not reported (older builds, 10).
+    uint32 max_routes = 2;
+    // fw+ 13718, read-only (ignored in a set): how many entries the node holds; a reply carries one page of them.
+    uint32 total = 3;
+    // fw+ 13718: index in the list of the first entry of this reply page or set chunk.
+    uint32 offset = 4;
+    // fw+ 13718, set only: more chunks follow. The node collects the chunks and replaces its list when the chunk
+    // without this flag arrives (offset 0 starts a new upload); one chunk with offset 0 and no flag replaces it at once.
+    bool more = 5;
   }
 
   oneof payload_variant {

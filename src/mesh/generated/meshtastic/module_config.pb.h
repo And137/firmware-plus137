@@ -672,10 +672,22 @@ typedef struct _meshtastic_ModuleConfig_ManualRoutesConfig_Route {
     bool permanent;
 } meshtastic_ModuleConfig_ManualRoutesConfig_Route;
 
-/* fw+ 13714: next hops assigned by hand, up to 10 entries. Saved without a reboot. */
+/* fw+ 13714: next hops assigned by hand. Saved without a reboot. From 13718 the list can be longer than one admin
+ message holds (233 bytes, about 15 entries): the node reports how many entries it keeps (max_routes) and how many
+ it holds (total), a get_module_config_request of 1000 + n returns the page that starts at entry n (type 137 is page
+ 0), and a set_module_config sends the list in chunks (offset, more). */
 typedef struct _meshtastic_ModuleConfig_ManualRoutesConfig {
     pb_size_t routes_count;
-    meshtastic_ModuleConfig_ManualRoutesConfig_Route routes[10];
+    meshtastic_ModuleConfig_ManualRoutesConfig_Route routes[32];
+    /* fw+ 13718, read-only (ignored in a set): how many entries this build keeps. 0: not reported (older builds, 10). */
+    uint32_t max_routes;
+    /* fw+ 13718, read-only (ignored in a set): how many entries the node holds; a reply carries one page of them. */
+    uint32_t total;
+    /* fw+ 13718: index in the list of the first entry of this reply page or set chunk. */
+    uint32_t offset;
+    /* fw+ 13718, set only: more chunks follow. The node collects the chunks and replaces its list when the chunk
+ without this flag arrives (offset 0 starts a new upload); one chunk with offset 0 and no flag replaces it at once. */
+    bool more;
 } meshtastic_ModuleConfig_ManualRoutesConfig;
 
 /* TAK team/role configuration */
@@ -854,7 +866,7 @@ extern "C" {
 #define meshtastic_ModuleConfig_NodeModConfig_init_default {"", ""}
 #define meshtastic_ModuleConfig_NodeModAdminConfig_init_default {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 #define meshtastic_ModuleConfig_BroadcastAssistConfig_init_default {0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}}
-#define meshtastic_ModuleConfig_ManualRoutesConfig_init_default {0, {meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default}}
+#define meshtastic_ModuleConfig_ManualRoutesConfig_init_default {0, {meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default}, 0, 0, 0, 0}
 #define meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_default {0, 0, 0}
 #define meshtastic_ModuleConfig_TAKConfig_init_default {_meshtastic_Team_MIN, _meshtastic_MemberRole_MIN}
 #define meshtastic_RemoteHardwarePin_init_default {0, "", _meshtastic_RemoteHardwarePinType_MIN}
@@ -880,7 +892,7 @@ extern "C" {
 #define meshtastic_ModuleConfig_NodeModConfig_init_zero {"", ""}
 #define meshtastic_ModuleConfig_NodeModAdminConfig_init_zero {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 #define meshtastic_ModuleConfig_BroadcastAssistConfig_init_zero {0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}}
-#define meshtastic_ModuleConfig_ManualRoutesConfig_init_zero {0, {meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero}}
+#define meshtastic_ModuleConfig_ManualRoutesConfig_init_zero {0, {meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero, meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero}, 0, 0, 0, 0}
 #define meshtastic_ModuleConfig_ManualRoutesConfig_Route_init_zero {0, 0, 0}
 #define meshtastic_ModuleConfig_TAKConfig_init_zero {_meshtastic_Team_MIN, _meshtastic_MemberRole_MIN}
 #define meshtastic_RemoteHardwarePin_init_zero   {0, "", _meshtastic_RemoteHardwarePinType_MIN}
@@ -1073,6 +1085,10 @@ extern "C" {
 #define meshtastic_ModuleConfig_ManualRoutesConfig_Route_next_hop_tag 2
 #define meshtastic_ModuleConfig_ManualRoutesConfig_Route_permanent_tag 3
 #define meshtastic_ModuleConfig_ManualRoutesConfig_routes_tag 1
+#define meshtastic_ModuleConfig_ManualRoutesConfig_max_routes_tag 2
+#define meshtastic_ModuleConfig_ManualRoutesConfig_total_tag 3
+#define meshtastic_ModuleConfig_ManualRoutesConfig_offset_tag 4
+#define meshtastic_ModuleConfig_ManualRoutesConfig_more_tag 5
 #define meshtastic_ModuleConfig_TAKConfig_team_tag 1
 #define meshtastic_ModuleConfig_TAKConfig_role_tag 2
 #define meshtastic_RemoteHardwarePin_gpio_pin_tag 1
@@ -1425,7 +1441,11 @@ X(a, STATIC,   REPEATED, UINT32,   allowed_ports,     8)
 #define meshtastic_ModuleConfig_BroadcastAssistConfig_DEFAULT NULL
 
 #define meshtastic_ModuleConfig_ManualRoutesConfig_FIELDLIST(X, a) \
-X(a, STATIC,   REPEATED, MESSAGE,  routes,            1)
+X(a, STATIC,   REPEATED, MESSAGE,  routes,            1) \
+X(a, STATIC,   SINGULAR, UINT32,   max_routes,        2) \
+X(a, STATIC,   SINGULAR, UINT32,   total,             3) \
+X(a, STATIC,   SINGULAR, UINT32,   offset,            4) \
+X(a, STATIC,   SINGULAR, BOOL,     more,              5)
 #define meshtastic_ModuleConfig_ManualRoutesConfig_CALLBACK NULL
 #define meshtastic_ModuleConfig_ManualRoutesConfig_DEFAULT NULL
 #define meshtastic_ModuleConfig_ManualRoutesConfig_routes_MSGTYPE meshtastic_ModuleConfig_ManualRoutesConfig_Route
@@ -1515,7 +1535,7 @@ extern const pb_msgdesc_t meshtastic_RemoteHardwarePin_msg;
 #define meshtastic_ModuleConfig_ExternalNotificationConfig_size 42
 #define meshtastic_ModuleConfig_MQTTConfig_size  224
 #define meshtastic_ModuleConfig_ManualRoutesConfig_Route_size 12
-#define meshtastic_ModuleConfig_ManualRoutesConfig_size 140
+#define meshtastic_ModuleConfig_ManualRoutesConfig_size 468
 #define meshtastic_ModuleConfig_MapReportSettings_size 14
 #define meshtastic_ModuleConfig_MeshBeaconConfig_BroadcastTarget_size 16
 #define meshtastic_ModuleConfig_MeshBeaconConfig_size 232
@@ -1531,7 +1551,7 @@ extern const pb_msgdesc_t meshtastic_RemoteHardwarePin_msg;
 #define meshtastic_ModuleConfig_TAKConfig_size   4
 #define meshtastic_ModuleConfig_TelemetryConfig_size 50
 #define meshtastic_ModuleConfig_TrafficManagementConfig_size 30
-#define meshtastic_ModuleConfig_size             324
+#define meshtastic_ModuleConfig_size             472
 #define meshtastic_RemoteHardwarePin_size        21
 
 #ifdef __cplusplus

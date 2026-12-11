@@ -4,6 +4,7 @@
 #include "meshtastic/module_config.pb.h"
 #include <map>
 #include <optional>
+#include <vector>
 
 /**
  * An identifier for a globally unique message - a pair of the sending nodenum and the packet id assigned
@@ -115,6 +116,36 @@ class NextHopRouter : public FloodingRouter
         uint32_t age_secs;           ///< since the route was learned or confirmed; else since dest was last heard
         bool manual = false;          ///< fw+ 13714: next_hop is a permanent manual entry, backup the learned hop
     };
+
+    /// fw+ 13718: how many manual next hops the node keeps. The list lives in the nanopb array of
+    /// moduleConfig.manual_routes; the encoded FromRadio (512 bytes at most) would not hold more than 34, and 32 leaves it
+    /// at its old size. Reported to the app as `max_routes`.
+    constexpr static uint8_t MANUAL_ROUTES_MAX = 32;
+    static_assert(sizeof(meshtastic_ModuleConfig_ManualRoutesConfig::routes) / sizeof(meshtastic_ModuleConfig_ManualRoutesConfig_Route) ==
+                      MANUAL_ROUTES_MAX,
+                  "ManualRoutesConfig.routes max_count in module_config.options differs from MANUAL_ROUTES_MAX");
+    /// fw+ 13718: entries per page of a reply and per chunk of an upload: one admin message holds 233 bytes (14 per entry).
+    constexpr static uint8_t MANUAL_ROUTES_PAGE = 12;
+    /// fw+ 13718: a get_module_config_request of this value + n asks for the page of the manual next hops that starts at
+    /// entry n (the plain MANUAL_ROUTES_CONFIG request is page 0).
+    constexpr static uint32_t MANUAL_ROUTES_PAGE_BASE = 1000;
+    /// fw+ 13718: an upload that waits longer than this for its next chunk is dropped.
+    constexpr static uint32_t MANUAL_ROUTES_UPLOAD_TIMEOUT_MSEC = 60UL * 1000;
+
+    /// fw+ 13718: fills `out` with the page of the manual next hops that starts at entry `offset`, with the limit and
+    /// the number of entries the node holds.
+    static void fillManualRoutesPage(meshtastic_ModuleConfig_ManualRoutesConfig &out, uint32_t offset);
+
+    /// fw+ 13718: what receiveManualRoutes did with a chunk.
+    enum class ManualUpload : uint8_t {
+        Dropped,   ///< it does not follow the chunks collected (or they waited too long): the upload is gone
+        Collected, ///< kept for later; the list is unchanged
+        Applied,   ///< it was the last one: the list is replaced and in use (the caller saves it)
+    };
+    /// fw+ 13718: takes one set_module_config chunk of the manual next hops. A chunk with `more` set is only collected;
+    /// the chunk without it (a single chunk at offset 0 is a whole list) replaces the list, which is cleaned and applied
+    /// at once. A chunk that does not follow the ones collected drops the upload.
+    ManualUpload receiveManualRoutes(const meshtastic_ModuleConfig_ManualRoutesConfig &chunk);
 
     /// fw+ 13714: cleans a manual route list from the app in place: drops entries without a destination or next hop,
     /// broadcast addresses and ourselves, and keeps the last entry per destination.
@@ -291,7 +322,6 @@ class NextHopRouter : public FloodingRouter
     // --- fw+ 13714 manual next hops (moduleConfig.manual_routes). A permanent entry is the first choice for its
     // destination. After ROUTE_FAILURE_THRESHOLD un-ACKed deliveries in a row it rests for MANUAL_ROUTE_REST_MSEC,
     // and the learned next hop (or flooding) carries the traffic meanwhile; then it gets one more chance. ---
-    constexpr static uint8_t MANUAL_ROUTES_MAX = 10;
     constexpr static uint32_t MANUAL_ROUTE_REST_MSEC = 10UL * 60 * 1000;
     struct ManualRouteHealth {
         NodeNum dest = 0; ///< 0 == empty slot
@@ -299,6 +329,9 @@ class NextHopRouter : public FloodingRouter
         uint32_t restingSinceMsec = 0;
     };
     ManualRouteHealth manualHealth[MANUAL_ROUTES_MAX] = {};
+    /// fw+ 13718: the chunks of an upload in progress, and when the last one arrived. Empty (and freed) otherwise.
+    std::vector<meshtastic_ModuleConfig_ManualRoutesConfig_Route> manualUpload;
+    uint32_t manualUploadAtMsec = 0;
     /// @return the permanent manual entry for `dest`, or nullptr.
     const meshtastic_ModuleConfig_ManualRoutesConfig_Route *findPermanentManualRoute(NodeNum dest) const;
     /// @return true while the permanent manual hop of `dest` rests after failing.

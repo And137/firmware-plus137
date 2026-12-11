@@ -1715,22 +1715,22 @@ void UIRenderer::drawIconScreen(const char *upperMsg, OLEDDisplay *display, OLED
     display->setTextAlignment(TEXT_ALIGN_LEFT); // Restore left align, just to be kind to any other unsuspecting code
 #else
 
-    int additionalYOffset = 2;
 #if defined(BICOLOR_OLED_DISPLAY)
-    additionalYOffset += 5;
+    int additionalYOffset = 3;
+#else
+    int additionalYOffset = 0;
 #endif
-    display->drawXbm(x + (SCREEN_WIDTH - icon_width) / 2,
-                     y + (SCREEN_HEIGHT - FONT_HEIGHT_MEDIUM - icon_height) / 2 + additionalYOffset, icon_width, icon_height,
-                     icon_bits);
+    // fw+ 13717: the M+ mark sits centered in the band between the top text line (region, version, short name) and the
+    // title. The version string of FW+ is long and reaches under the mark's old place, so a fixed position overlapped
+    // it. 4 px: the blank rows above the glyphs of the medium font.
+    const int titleY = SCREEN_HEIGHT - FONT_HEIGHT_MEDIUM - 5 + additionalYOffset;
+    const int bandTop = 5 + FONT_HEIGHT_SMALL;
+    const int iconY = bandTop + (titleY + 4 - bandTop - icon_height) / 2;
+    display->drawXbm(x + (SCREEN_WIDTH - icon_width) / 2, y + iconY, icon_width, icon_height, icon_bits);
 
     display->setFont(FONT_MEDIUM);
     display->setTextAlignment(TEXT_ALIGN_LEFT);
     const char *title = "meshtastic.org";
-#if defined(BICOLOR_OLED_DISPLAY)
-    additionalYOffset /= 2;
-#else
-    additionalYOffset = 0;
-#endif
     display->drawString(x + getStringCenteredX(title), y + SCREEN_HEIGHT - FONT_HEIGHT_MEDIUM - 5 + additionalYOffset, title);
     if (gBootSplashBoldPass) {
         display->drawString(x + getStringCenteredX(title) + 1, y + SCREEN_HEIGHT - FONT_HEIGHT_MEDIUM - 5 + additionalYOffset,

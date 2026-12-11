@@ -1412,13 +1412,17 @@ bool AdminModule::handleSetModuleConfig(const meshtastic_ModuleConfig &c)
         shouldReboot = false;
         break;
     case meshtastic_ModuleConfig_manual_routes_tag: { // fw+ 13714: next hops assigned by hand, used at once
-        auto routes = c.payload_variant.manual_routes;
-        NextHopRouter::sanitizeManualRoutes(routes);
-        LOG_INFO("Set module config: manual next hops (%u)", (unsigned)routes.routes_count);
-        moduleConfig.has_manual_routes = true;
-        moduleConfig.manual_routes = routes;
-        if (router)
-            static_cast<NextHopRouter *>(router)->applyManualRoutes();
+        // fw+ 13718: the list may come in chunks (offset, more); the router collects them and applies the whole list.
+        const auto &routes = c.payload_variant.manual_routes;
+        LOG_INFO("Set module config: manual next hops (%u at %u%s)", (unsigned)routes.routes_count, (unsigned)routes.offset,
+                 routes.more ? ", more follow" : "");
+        if (router) {
+            const auto result = static_cast<NextHopRouter *>(router)->receiveManualRoutes(routes);
+            if (result == NextHopRouter::ManualUpload::Dropped)
+                return false; // the app gets a BAD_REQUEST and shows that the list was not saved
+            if (result == NextHopRouter::ManualUpload::Collected)
+                return true; // nothing changed yet, so nothing to save
+        }
         shouldReboot = false;
         break;
     }
@@ -1600,7 +1604,14 @@ void AdminModule::handleGetModuleConfig(const meshtastic_MeshPacket &req, const 
 
     if (req.decoded.want_response) {
         const char *configName = "?";
-        switch (configType) {
+        // fw+ 13718: a request of MANUAL_ROUTES_PAGE_BASE + n asks for the page of the manual next hops from entry n.
+        uint32_t manualPageOffset = 0;
+        uint32_t type = configType;
+        if (configType >= NextHopRouter::MANUAL_ROUTES_PAGE_BASE) {
+            manualPageOffset = configType - NextHopRouter::MANUAL_ROUTES_PAGE_BASE;
+            type = meshtastic_AdminMessage_ModuleConfigType_MANUAL_ROUTES_CONFIG;
+        }
+        switch (type) {
         case meshtastic_AdminMessage_ModuleConfigType_MQTT_CONFIG:
             configName = "MQTT";
             res.get_module_config_response.which_payload_variant = meshtastic_ModuleConfig_mqtt_tag;
@@ -1695,10 +1706,10 @@ void AdminModule::handleGetModuleConfig(const meshtastic_MeshPacket &req, const 
             res.get_module_config_response.which_payload_variant = meshtastic_ModuleConfig_broadcast_assist_tag;
             res.get_module_config_response.payload_variant.broadcast_assist = moduleConfig.broadcast_assist;
             break;
-        case meshtastic_AdminMessage_ModuleConfigType_MANUAL_ROUTES_CONFIG: // fw+ 13714
+        case meshtastic_AdminMessage_ModuleConfigType_MANUAL_ROUTES_CONFIG: // fw+ 13714; 13718: one page of the list
             configName = "Manual next hops";
             res.get_module_config_response.which_payload_variant = meshtastic_ModuleConfig_manual_routes_tag;
-            res.get_module_config_response.payload_variant.manual_routes = moduleConfig.manual_routes;
+            NextHopRouter::fillManualRoutesPage(res.get_module_config_response.payload_variant.manual_routes, manualPageOffset);
             break;
         case meshtastic_AdminMessage_ModuleConfigType_TAK_CONFIG:
             configName = "TAK";
