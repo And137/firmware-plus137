@@ -361,6 +361,7 @@ def hydra_version_suffix():
 # fw+: version suffix for the other boards built in this fork ("2.8.3.1372Xn")
 BOARD_VERSION_SUFFIX = {
     "nrf52_promicro_diy_tcxo": "nF",
+    "nrf52_promicro_diy_bmnode": "nB",
     "seeed_xiao_nrf52840_kit": "Xn",
     "seeed-xiao-s3": "Xs",
     "heltec-wsl-v3": "HeW",

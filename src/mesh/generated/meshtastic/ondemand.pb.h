@@ -46,6 +46,8 @@ typedef enum _meshtastic_OnDemandType {
     /* FW+ 13716: NodeIdLists (favorites, ignored, flood guard penalties); admin key needed */
     meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS = 30,
     meshtastic_OnDemandType_RESPONSE_NODE_ID_LISTS = 31,
+    /* fw+ 13719: trace the route to target_node (the reply refreshes its backup next hop); admin key needed, no answer */
+    meshtastic_OnDemandType_REQUEST_BACKUP_TRACE = 32,
     /* fw+ 13711: the request needs the requester's key in our admin keys (routing table; from 13713 also routing errors, packet log, Broadcast Assist), not answered */
     meshtastic_OnDemandType_RESPONSE_NOT_AUTHORIZED = 34
 } meshtastic_OnDemandType;
@@ -147,6 +149,10 @@ typedef struct _meshtastic_NodeStats {
     uint32_t flood_guard_active; /* fw+ 1377: nodes penalized by the flood guard right now */
     bool has_flood_guard_dropped;
     uint32_t flood_guard_dropped; /* fw+ 1377: packets dropped by the flood guard since boot */
+    bool has_rtc_quality;
+    uint32_t rtc_quality; /* fw+ 13719: clock source: 0 none, 1 device, 2 from the mesh, 3 NTP / phone, 4 GPS */
+    bool has_device_time;
+    uint32_t device_time; /* fw+ 13719: the node's clock, seconds since 1970; 0 when it has no valid time */
 } meshtastic_NodeStats;
 
 typedef struct _meshtastic_RxPacketHistory {
@@ -247,6 +253,8 @@ typedef struct _meshtastic_Ping {
 
 typedef struct _meshtastic_OnDemandRequest {
     meshtastic_OnDemandType request_type;
+    /* fw+ 13719: with REQUEST_BACKUP_TRACE, the node to send a traceroute to */
+    uint32_t target_node;
 } meshtastic_OnDemandRequest;
 
 typedef struct _meshtastic_RoutingTableEntry {
@@ -258,6 +266,8 @@ typedef struct _meshtastic_RoutingTableEntry {
     meshtastic_RouteSource source; /* origin of this entry: DV-ETX or legacy NodeDB (not sent since fw+ 13712) */
     uint32_t backup_next_hop; /* fw+ 13712: last-byte id of the backup next hop, 0 when none */
     bool manual; /* fw+ 13714: next_hop is a permanent manual entry (backup = the learned hop) */
+    uint32_t next_hop_node; /* fw+ 13719: full node number of next_hop (only its last byte is on air), 0 when unknown */
+    uint32_t backup_next_hop_node; /* fw+ 13719: full node number of backup_next_hop, 0 when unknown */
 } meshtastic_RoutingTableEntry;
 
 typedef struct _meshtastic_RoutingTable {
@@ -382,7 +392,7 @@ extern "C" {
 
 /* Initializer values for message structs */
 #define meshtastic_FwPlusVersion_init_default    {0}
-#define meshtastic_NodeStats_init_default        {false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, "", false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0}
+#define meshtastic_NodeStats_init_default        {false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, "", false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0}
 #define meshtastic_RxPacketHistory_init_default  {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define meshtastic_RxAvgTimeHistory_init_default {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define meshtastic_PortCounterEntry_init_default {0, 0}
@@ -398,15 +408,15 @@ extern "C" {
 #define meshtastic_ExchangeList_init_default     {0, {meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default, meshtastic_ExchangeEntry_init_default}}
 #define meshtastic_NodesList_init_default        {0, {meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default, meshtastic_NodeEntry_init_default}}
 #define meshtastic_Ping_init_default             {false, 0, false, 0}
-#define meshtastic_OnDemandRequest_init_default  {_meshtastic_OnDemandType_MIN}
+#define meshtastic_OnDemandRequest_init_default  {_meshtastic_OnDemandType_MIN, 0}
 #define meshtastic_OnDemandResponse_init_default {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_default}, _meshtastic_OnDemandType_MIN}
 #define meshtastic_OnDemand_init_default         {false, 0, false, 0, 0, {meshtastic_OnDemandRequest_init_default}}
-#define meshtastic_RoutingTableEntry_init_default {0, 0, 0, 0, 0, _meshtastic_RouteSource_MIN, 0, 0}
+#define meshtastic_RoutingTableEntry_init_default {0, 0, 0, 0, 0, _meshtastic_RouteSource_MIN, 0, 0, 0, 0}
 #define meshtastic_RoutingTable_init_default     {0, {meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default, meshtastic_RoutingTableEntry_init_default}}
 #define meshtastic_BroadcastAssistStats_init_default {false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0}
 #define meshtastic_NoiseFloorHistory_init_default {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define meshtastic_FwPlusVersion_init_zero       {0}
-#define meshtastic_NodeStats_init_zero           {false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, "", false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0}
+#define meshtastic_NodeStats_init_zero           {false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, "", false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0}
 #define meshtastic_RxPacketHistory_init_zero     {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define meshtastic_RxAvgTimeHistory_init_zero    {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define meshtastic_PortCounterEntry_init_zero    {0, 0}
@@ -422,10 +432,10 @@ extern "C" {
 #define meshtastic_ExchangeList_init_zero        {0, {meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero, meshtastic_ExchangeEntry_init_zero}}
 #define meshtastic_NodesList_init_zero           {0, {meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero, meshtastic_NodeEntry_init_zero}}
 #define meshtastic_Ping_init_zero                {false, 0, false, 0}
-#define meshtastic_OnDemandRequest_init_zero     {_meshtastic_OnDemandType_MIN}
+#define meshtastic_OnDemandRequest_init_zero     {_meshtastic_OnDemandType_MIN, 0}
 #define meshtastic_OnDemandResponse_init_zero    {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_zero}, _meshtastic_OnDemandType_MIN}
 #define meshtastic_OnDemand_init_zero            {false, 0, false, 0, 0, {meshtastic_OnDemandRequest_init_zero}}
-#define meshtastic_RoutingTableEntry_init_zero   {0, 0, 0, 0, 0, _meshtastic_RouteSource_MIN, 0, 0}
+#define meshtastic_RoutingTableEntry_init_zero   {0, 0, 0, 0, 0, _meshtastic_RouteSource_MIN, 0, 0, 0, 0}
 #define meshtastic_RoutingTable_init_zero        {0, {meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero, meshtastic_RoutingTableEntry_init_zero}}
 #define meshtastic_BroadcastAssistStats_init_zero {false, 0, false, 0, false, 0, false, 0, false, 0, false, 0, false, 0}
 #define meshtastic_NoiseFloorHistory_init_zero   {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
@@ -474,6 +484,8 @@ extern "C" {
 #define meshtastic_NodeStats_noise_floor_tag     40
 #define meshtastic_NodeStats_flood_guard_active_tag 41
 #define meshtastic_NodeStats_flood_guard_dropped_tag 42
+#define meshtastic_NodeStats_rtc_quality_tag     43
+#define meshtastic_NodeStats_device_time_tag     44
 #define meshtastic_RxPacketHistory_rx_packet_history_tag 1
 #define meshtastic_RxAvgTimeHistory_rx_avg_history_tag 1
 #define meshtastic_PortCounterEntry_port_tag     1
@@ -509,6 +521,7 @@ extern "C" {
 #define meshtastic_Ping_rx_rssi_tag              1
 #define meshtastic_Ping_snr_tag                  2
 #define meshtastic_OnDemandRequest_request_type_tag 1
+#define meshtastic_OnDemandRequest_target_node_tag 2
 #define meshtastic_RoutingTableEntry_dest_tag    1
 #define meshtastic_RoutingTableEntry_next_hop_tag 2
 #define meshtastic_RoutingTableEntry_cost_tag    3
@@ -517,6 +530,8 @@ extern "C" {
 #define meshtastic_RoutingTableEntry_source_tag  6
 #define meshtastic_RoutingTableEntry_backup_next_hop_tag 7
 #define meshtastic_RoutingTableEntry_manual_tag  8
+#define meshtastic_RoutingTableEntry_next_hop_node_tag 9
+#define meshtastic_RoutingTableEntry_backup_next_hop_node_tag 10
 #define meshtastic_RoutingTable_routes_tag       1
 #define meshtastic_BroadcastAssistStats_enabled_tag 1
 #define meshtastic_BroadcastAssistStats_reflood_attempts_tag 2
@@ -596,7 +611,9 @@ X(a, STATIC,   OPTIONAL, UINT32,   opportunistic_mode,  38) \
 X(a, STATIC,   OPTIONAL, BOOL,     opportunistic_enabled,  39) \
 X(a, STATIC,   OPTIONAL, SINT32,   noise_floor,      40) \
 X(a, STATIC,   OPTIONAL, UINT32,   flood_guard_active,  41) \
-X(a, STATIC,   OPTIONAL, UINT32,   flood_guard_dropped,  42)
+X(a, STATIC,   OPTIONAL, UINT32,   flood_guard_dropped,  42) \
+X(a, STATIC,   OPTIONAL, UINT32,   rtc_quality,       43) \
+X(a, STATIC,   OPTIONAL, UINT32,   device_time,       44)
 #define meshtastic_NodeStats_CALLBACK NULL
 #define meshtastic_NodeStats_DEFAULT NULL
 
@@ -701,7 +718,8 @@ X(a, STATIC,   OPTIONAL, FLOAT,    snr,               2)
 #define meshtastic_Ping_DEFAULT NULL
 
 #define meshtastic_OnDemandRequest_FIELDLIST(X, a) \
-X(a, STATIC,   SINGULAR, UENUM,    request_type,      1)
+X(a, STATIC,   SINGULAR, UENUM,    request_type,      1) \
+X(a, STATIC,   SINGULAR, FIXED32,  target_node,       2)
 #define meshtastic_OnDemandRequest_CALLBACK NULL
 #define meshtastic_OnDemandRequest_DEFAULT NULL
 
@@ -757,7 +775,9 @@ X(a, STATIC,   SINGULAR, UINT32,   confidence,        4) \
 X(a, STATIC,   SINGULAR, UINT32,   age_secs,          5) \
 X(a, STATIC,   SINGULAR, UENUM,    source,            6) \
 X(a, STATIC,   SINGULAR, UINT32,   backup_next_hop,   7) \
-X(a, STATIC,   SINGULAR, BOOL,     manual,            8)
+X(a, STATIC,   SINGULAR, BOOL,     manual,            8) \
+X(a, STATIC,   SINGULAR, FIXED32,  next_hop_node,     9) \
+X(a, STATIC,   SINGULAR, FIXED32,  backup_next_hop_node, 10)
 #define meshtastic_RoutingTableEntry_CALLBACK NULL
 #define meshtastic_RoutingTableEntry_DEFAULT NULL
 
@@ -846,19 +866,19 @@ extern const pb_msgdesc_t meshtastic_NoiseFloorHistory_msg;
 #define meshtastic_FwPlusVersion_size            6
 #define meshtastic_NodeEntry_size                90
 #define meshtastic_NodeIdLists_size              528
-#define meshtastic_NodeStats_size                268
+#define meshtastic_NodeStats_size                282
 #define meshtastic_NodesList_size                920
 #define meshtastic_NoiseFloorHistory_size        90
-#define meshtastic_OnDemandRequest_size          2
-#define meshtastic_OnDemandResponse_size         927
-#define meshtastic_OnDemand_size                 936
+#define meshtastic_OnDemandRequest_size          7
+#define meshtastic_OnDemandResponse_size         1127
+#define meshtastic_OnDemand_size                 1136
 #define meshtastic_Ping_size                     16
 #define meshtastic_PortCounterEntry_size         12
 #define meshtastic_PortCountersHistory_size      280
 #define meshtastic_RoutingErrorEntry_size        12
 #define meshtastic_RoutingErrorsHistory_size     560
-#define meshtastic_RoutingTableEntry_size        39
-#define meshtastic_RoutingTable_size             820
+#define meshtastic_RoutingTableEntry_size        49
+#define meshtastic_RoutingTable_size             1020
 #define meshtastic_RxAvgTimeHistory_size         240
 #define meshtastic_RxPacketHistory_size          240
 

@@ -5,15 +5,15 @@ Used by .github/workflows/fwplus_release.yml and for local releases. The base ve
 version.properties.
 
 - Checks the version string baked into every image (2.8.3.<fw+ version><board suffix>); stops on a mismatch.
-- ESP32 (Hydra and, from 1374, the ESP32-S3 boards): writes -ota (full factory.bin with the MeshtasticOTA loader in
-  ota_1) and -noota (factory.bin cut at the end of the app; checks that only 0xFF lies between the app and ota_1).
-  The ota_1 offset comes from the env's partition table (Hydra 0x260000, 8 MB boards 0x340000, 16 MB 0x650000).
-- nRF52: .uf2 and .zip. RP2040: .uf2.
+- From 13719 every file carries the upstream name firmware-<env>-<version>.<ext> (no board suffix: the env says which
+  board it is), and each board ships only what is needed. The Mesh+ 137 app downloads exactly these names.
+- ESP32 (Hydra, classic boards, ESP32-S3): .factory.bin (full image with the MeshtasticOTA loader in ota_1, for esptool
+  at 0x0) and .bin (app image, for OTA). Checks that only 0xFF lies between the app and ota_1. The ota_1 offset comes
+  from the env's partition table (Hydra 0x260000, 8 MB boards 0x340000, 16 MB 0x650000).
+- nRF52: .uf2 (USB drag and drop) and -ota.zip (Bluetooth DFU). RP2040: .uf2.
 - Native Linux (meshtasticd, from 1375): build/native-<arch>/meshtasticd is packed with the sample config, config.d,
   the systemd unit and the udev rules into meshtasticd-<version>-linux-<arch>.tar.gz.
 - File names carry the board suffix (PROGNAME does not), then SHA256SUMS.txt.
-- For updates from the Mesh+ 137 app, also the upstream-named files without the suffix: ESP32 app image
-  firmware-<env>-<version>.bin, nRF52 firmware-<env>-<version>-ota.zip (BLE DFU) and .uf2 (USB), RP2040 .uf2.
 Add a board: put its env and suffix in SUF and the env in the matching list below.
 """
 import configparser, glob, hashlib, io, os, re, sys, tarfile
@@ -24,7 +24,7 @@ _props.read(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "vers
 BASE = "{major}.{minor}.{build}".format(**{k: v.strip() for k, v in _props["VERSION"].items()})
 SUF = {"hydra": "Hy", "hydra_psram": "HyR", "hydraE22P": "HyP", "hydraE22P_psram": "HyPR",
        "seeed-xiao-s3": "Xs", "heltec-wsl-v3": "HeW", "heltec-v3": "He3", "heltec-v4": "He4",
-       "nrf52_promicro_diy_tcxo": "nF", "seeed_xiao_nrf52840_kit": "Xn", "rak4631": "Rak",
+       "nrf52_promicro_diy_tcxo": "nF", "nrf52_promicro_diy_bmnode": "nB", "seeed_xiao_nrf52840_kit": "Xn", "rak4631": "Rak",
        "tbeam": "Tb", "tlora-v2-1-1_6": "TL16", "tbeam-s3-core": "TbS3", "heltec-wireless-paper": "HeWP",
        "station-g2": "SG2", "t-deck": "TD", "t-echo": "TE", "heltec-mesh-node-t114": "T114",
        "heltec-mesh-node-t096": "T96", "tracker-t1000-e": "T1k", "heltec-mesh-pocket-5000-inkhud": "MP5",
@@ -35,7 +35,7 @@ HYDRA = ["hydra", "hydra_psram", "hydraE22P", "hydraE22P_psram"]
 ESP32 = ["tbeam", "tlora-v2-1-1_6"]   # classic ESP32 boards other than Hydra, with the OTA loader from 1375
 ESP32S3 = ["seeed-xiao-s3", "heltec-wsl-v3", "heltec-v3", "heltec-v4",
            "tbeam-s3-core", "heltec-wireless-paper", "station-g2", "t-deck"]
-NRF52 = ["nrf52_promicro_diy_tcxo", "seeed_xiao_nrf52840_kit", "rak4631", "t-echo", "heltec-mesh-node-t114",
+NRF52 = ["nrf52_promicro_diy_tcxo", "nrf52_promicro_diy_bmnode", "seeed_xiao_nrf52840_kit", "rak4631", "t-echo", "heltec-mesh-node-t114",
          "heltec-mesh-node-t096", "tracker-t1000-e", "heltec-mesh-pocket-5000-inkhud",
          "heltec-mesh-pocket-10000-inkhud", "rak_killer_v2",
          # BLE -> UDP bridge variants (from 1378)
@@ -89,24 +89,20 @@ for env in HYDRA + ESP32 + ESP32S3:
     gap = fac[end:ota1]
     assert gap == b"\xff" * len(gap), env + ": non-0xFF data between app end and ota_1"
     assert fac[ota1:ota1 + 4] != b"\xff\xff\xff\xff", f"{env}: no OTA loader at {ota1:#x}"
-    open(os.path.join(out, f"firmware-{env}-{v}-ota.factory.bin"), "wb").write(fac)
-    open(os.path.join(out, f"firmware-{env}-{v}-noota.factory.bin"), "wb").write(fac[:end])
+    open(os.path.join(out, f"firmware-{env}-{BASE}.{B}.factory.bin"), "wb").write(fac)   # esptool, 0x0
     copy(app, f"firmware-{env}-{BASE}.{B}.bin")   # OTA: the app image, under the name the app downloads
     print(env, v, "ok")
 
 for env in NRF52:
     v = check_version(env, one(env, f"firmware-{env}-{BASE}.{B}.elf"))   # .hex stores bytes as text, so check the .elf
-    for ext in ("uf2", "zip"):
-        copy(one(env, f"firmware-{env}-{BASE}.{B}.{ext}"), f"firmware-{env}-{v}.{ext}")
-    # OTA / USB update from the app: upstream names, no board suffix (the app builds them from the env and version)
+    # upstream names, no board suffix: the app builds them from the env and version (BLE DFU, USB)
     copy(one(env, f"firmware-{env}-{BASE}.{B}.zip"), f"firmware-{env}-{BASE}.{B}-ota.zip")
     copy(one(env, f"firmware-{env}-{BASE}.{B}.uf2"), f"firmware-{env}-{BASE}.{B}.uf2")
     print(env, v, "ok")
 
 for env in RP2040:
     v = check_version(env, one(env, f"firmware-{env}-{BASE}.{B}.elf"))
-    copy(one(env, f"firmware-{env}-{BASE}.{B}.uf2"), f"firmware-{env}-{v}.uf2")
-    copy(one(env, f"firmware-{env}-{BASE}.{B}.uf2"), f"firmware-{env}-{BASE}.{B}.uf2")   # update from the app
+    copy(one(env, f"firmware-{env}-{BASE}.{B}.uf2"), f"firmware-{env}-{BASE}.{B}.uf2")
     print(env, v, "ok")
 
 

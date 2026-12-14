@@ -128,9 +128,10 @@ Will be used for broadcast.
 */
 int32_t NeighborInfoModule::runOnce()
 {
-    // hydra: NEIGHBORINFO_ALLOW_DEFAULT_CHANNEL=1 lets transmit_over_lora work on the default channel too
+    // FW+: transmit_over_lora works on the default channel on every build (stock blocks it); a variant can still
+    // set NEIGHBORINFO_ALLOW_DEFAULT_CHANNEL=0 to restore the stock rule
 #ifndef NEIGHBORINFO_ALLOW_DEFAULT_CHANNEL
-#define NEIGHBORINFO_ALLOW_DEFAULT_CHANNEL 0
+#define NEIGHBORINFO_ALLOW_DEFAULT_CHANNEL 1
 #endif
     if (moduleConfig.neighbor_info.transmit_over_lora &&
         (NEIGHBORINFO_ALLOW_DEFAULT_CHANNEL || !channels.isDefaultChannel(channels.getPrimaryIndex()) ||

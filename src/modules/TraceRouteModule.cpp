@@ -2,6 +2,7 @@
 #include "MeshService.h"
 #include "NodeDB.h"
 #include "UptimeClock.h"
+#include "airtime.h"
 #include "graphics/Screen.h"
 #include "graphics/ScreenFonts.h"
 #include "graphics/SharedUIDisplay.h"
@@ -306,6 +307,13 @@ void TraceRouteModule::updateNextHops(const meshtastic_MeshPacket &p, meshtastic
             return;
         }
         uint8_t nextHopByte = nodeDB->getLastByteOfNodeNum(nextHop);
+
+        // fw+ 13719: the reply to a traceroute we sent names, in its forward path, the neighbor that received our packet
+        // (route[0], or the destination itself on a direct path). Unlike the reply's own relay, which only shows who we
+        // hear, this proves our transmission gets through: it becomes the traced backup of the destination, whichever
+        // way the reply came back. A late reply is saved the same way.
+        if (isToUs(&p) && router)
+            static_cast<NextHopRouter *>(router)->noteTracedBackup(p.from, nextHopByte, r->route_count);
 
         // The route array is unauthenticated payload, so only learn from it when the node it names as our
         // next hop is the one that actually relayed this packet to us. Otherwise a forged response could
@@ -617,59 +625,98 @@ bool TraceRouteModule::startTraceRoute(NodeNum node)
     // 设置定时器来处理超时检查
     setIntervalFromNow(1000); // 每秒检查一次状态
 
-    meshtastic_RouteDiscovery req = meshtastic_RouteDiscovery_init_zero;
-    LOG_INFO("Creating RouteDiscovery protobuf");
-
-    // Allocate a packet directly from router like the reference code
-    meshtastic_MeshPacket *p = router->allocForSending();
-    if (p) {
-        // Set destination and port
-        p->to = node;
-        p->decoded.portnum = meshtastic_PortNum_TRACEROUTE_APP;
-        p->decoded.want_response = true;
-
-        // Use reliable delivery for traceroute requests (which will be copied to traceroute responses by setReplyTo)
-        p->want_ack = true;
-
-        // Manually encode the RouteDiscovery payload
-        p->decoded.payload.size =
-            pb_encode_to_bytes(p->decoded.payload.bytes, sizeof(p->decoded.payload.bytes), &meshtastic_RouteDiscovery_msg, &req);
-
-        LOG_INFO("Packet allocated: to=0x%08x, portnum=%d, want_response=%d, payload_size=%d", p->to, p->decoded.portnum,
-                 p->decoded.want_response, p->decoded.payload.size);
-        LOG_INFO("Calling service->sendToMesh");
-
-        if (service) {
-            LOG_INFO("MeshService is available, sending packet");
-            service->sendToMesh(p, RX_SRC_USER);
-            LOG_INFO("sendToMesh called for trace route to node 0x%08x", node);
-        } else {
-            LOG_ERROR("MeshService is NULL");
-            runState = TRACEROUTE_STATE_RESULT;
-            setResultText("Service unavailable");
-            resultShowTime = millis();
-            tracingNode = 0;
-
-            requestFocus();
-            UIFrameEvent e2;
-            e2.action = UIFrameEvent::Action::REGENERATE_FRAMESET;
-            notifyObservers(&e2);
-            return false;
-        }
-    } else {
-        LOG_ERROR("TraceRoute packet alloc from router failed");
+    if (!sendTraceRequest(node)) {
         runState = TRACEROUTE_STATE_RESULT;
         setResultText("Failed to send");
         resultShowTime = millis();
         tracingNode = 0;
+    }
+}
 
-        requestFocus();
-        UIFrameEvent e2;
-        e2.action = UIFrameEvent::Action::REGENERATE_FRAMESET;
-        notifyObservers(&e2);
+bool TraceRouteModule::sendTraceRequest(NodeNum node)
+{
+    meshtastic_RouteDiscovery req = meshtastic_RouteDiscovery_init_zero;
+    meshtastic_MeshPacket *p = router ? router->allocForSending() : nullptr;
+    if (!p) {
+        LOG_ERROR("TraceRoute packet alloc from router failed");
         return false;
     }
+    p->to = node;
+    p->decoded.portnum = meshtastic_PortNum_TRACEROUTE_APP;
+    p->decoded.want_response = true;
+    // Use reliable delivery for traceroute requests (which will be copied to traceroute responses by setReplyTo)
+    p->want_ack = true;
+    p->decoded.payload.size =
+        pb_encode_to_bytes(p->decoded.payload.bytes, sizeof(p->decoded.payload.bytes), &meshtastic_RouteDiscovery_msg, &req);
+    if (!service) {
+        LOG_ERROR("MeshService is NULL");
+        packetPool.release(p);
+        return false;
+    }
+    service->sendToMesh(p, RX_SRC_USER);
+    LOG_INFO("Trace route sent to node 0x%08x", node);
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// fw+ 13719: refresh of the backup next hops by traceroute. One engine for both ways in: a destination queued by the
+// app over OnDemand (remote or local) and the periodic round over the manual next hop list. The reply of each trace is
+// handled by updateNextHops, whenever it arrives.
+// ---------------------------------------------------------------------------
+
+void TraceRouteModule::queueBackupTrace(NodeNum node)
+{
+    if (node == 0 || isBroadcast(node) || node == nodeDB->getNodeNum())
+        return;
+    for (NodeNum queued : backupQueue)
+        if (queued == node)
+            return;
+    if (backupQueue.size() >= BACKUP_TRACE_QUEUE_MAX)
+        return;
+    backupQueue.push_back(node);
+    setIntervalFromNow(0); // the module thread sleeps while idle
+}
+
+int32_t TraceRouteModule::serviceBackupTraces()
+{
+    const uint32_t now = Time::skipZero(Time::stampMillis());
+    if (backupQueue.empty()) {
+        const uint32_t hours = moduleConfig.has_manual_routes ? moduleConfig.manual_routes.auto_trace_hours : 0;
+        if (hours == 0)
+            return BACKUP_TRACE_IDLE_MSEC; // off: look again later, in case it was switched on
+        if (lastBackupRoundMs == 0)
+            lastBackupRoundMs = now; // the first round comes one period after boot, not at once
+        // 3 hours at least, so a short setting cannot flood the mesh with traces; 168 hours (a week) at most.
+        const uint32_t clamped = hours < BACKUP_TRACE_MIN_HOURS ? BACKUP_TRACE_MIN_HOURS
+                                 : hours > BACKUP_TRACE_MAX_HOURS ? BACKUP_TRACE_MAX_HOURS
+                                                                  : hours;
+        const uint32_t periodMsec = clamped * 3600UL * 1000UL;
+        if ((uint32_t)(now - lastBackupRoundMs) < periodMsec)
+            return BACKUP_TRACE_IDLE_MSEC;
+        lastBackupRoundMs = now;
+        // Only the destinations whose route is older than the period minus 30 minutes (or that have no backup yet): a
+        // fresh one needs no airtime, and the margin keeps one refreshed just after the last round from waiting a
+        // whole extra period.
+        const uint32_t staleMsec = periodMsec - 30UL * 60UL * 1000UL;
+        for (pb_size_t i = 0; i < moduleConfig.manual_routes.routes_count; i++) {
+            const NodeNum dest = moduleConfig.manual_routes.routes[i].dest;
+            if (!router || static_cast<NextHopRouter *>(router)->routeNeedsRefresh(dest, staleMsec))
+                queueBackupTrace(dest);
+        }
+        if (backupQueue.empty())
+            return BACKUP_TRACE_IDLE_MSEC;
+    }
+    // Spacing from the last trace; a destination waits while the channel or the airtime budget is busy.
+    const uint32_t sinceLast = (uint32_t)(now - lastBackupSendMs);
+    if (lastBackupSendMs != 0 && sinceLast < BACKUP_TRACE_SPACING_MSEC)
+        return BACKUP_TRACE_SPACING_MSEC - sinceLast;
+    if (!airTime->isTxAllowedChannelUtil(true) || !airTime->isTxAllowedAirUtil())
+        return BACKUP_TRACE_SPACING_MSEC;
+    const NodeNum node = backupQueue.front();
+    backupQueue.erase(backupQueue.begin());
+    lastBackupSendMs = now;
+    sendTraceRequest(node);
+    return backupQueue.empty() ? BACKUP_TRACE_IDLE_MSEC : BACKUP_TRACE_SPACING_MSEC;
 }
 
 void TraceRouteModule::launch(NodeNum node)
@@ -853,7 +900,7 @@ int32_t TraceRouteModule::runOnce()
     unsigned long now = Time::stampMillis();
 
     if (runState == TRACEROUTE_STATE_IDLE) {
-        return INT32_MAX;
+        return serviceBackupTraces();
     }
 
     // Check for tracking timeout
@@ -902,7 +949,7 @@ int32_t TraceRouteModule::runOnce()
             UIFrameEvent e;
             e.action = UIFrameEvent::Action::REGENERATE_FRAMESET;
             notifyObservers(&e);
-            return INT32_MAX;
+            return serviceBackupTraces();
         }
     }
 
@@ -917,7 +964,7 @@ int32_t TraceRouteModule::runOnce()
             UIFrameEvent e;
             e.action = UIFrameEvent::Action::REGENERATE_FRAMESET;
             notifyObservers(&e);
-            return INT32_MAX;
+            return serviceBackupTraces();
         } else {
             return 1000;
         }
@@ -927,5 +974,5 @@ int32_t TraceRouteModule::runOnce()
         return 1000;
     }
 
-    return INT32_MAX;
+    return serviceBackupTraces();
 }

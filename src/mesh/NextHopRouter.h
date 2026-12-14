@@ -73,7 +73,9 @@ struct RouteHealth {
 };
 
 /// fw+ 13717: RouteHealth::backupKind values, weakest first.
-enum BackupKind : uint8_t { BACKUP_NONE = 0, BACKUP_OBSERVED = 1, BACKUP_CONFIRMED = 2 };
+// fw+ 13719: BACKUP_TRACED is a hop our own traceroute went out through: our transmission reached it, which is the
+// direction that matters (what we merely hear a neighbor relay says nothing about whether it hears us).
+enum BackupKind : uint8_t { BACKUP_NONE = 0, BACKUP_OBSERVED = 1, BACKUP_CONFIRMED = 2, BACKUP_TRACED = 3 };
 
 // M4 (optional, off by default): when a route is not proven healthy, fall back to flooding one retry
 // earlier instead of spending a second directed attempt. Trades airtime for recovery latency on dense
@@ -115,6 +117,8 @@ class NextHopRouter : public FloodingRouter
         uint8_t consecutive_failures; ///< un-ACKed directed deliveries in a row (0 when not tracked)
         uint32_t age_secs;           ///< since the route was learned or confirmed; else since dest was last heard
         bool manual = false;          ///< fw+ 13714: next_hop is a permanent manual entry, backup the learned hop
+        uint32_t next_hop_node = 0;        ///< fw+ 13719: full node number of next_hop, 0 when it cannot be told from the byte
+        uint32_t backup_next_hop_node = 0; ///< fw+ 13719: the same for the backup hop
     };
 
     /// fw+ 13718: how many manual next hops the node keeps. The list lives in the nanopb array of
@@ -158,13 +162,24 @@ class NextHopRouter : public FloodingRouter
     /// fw+ 13717: a next hop learned outside the router (traceroute) goes through the same route health as one learned
     /// from an ACK: it gets a record and ages out, and the working hop it replaces becomes the backup.
     void noteRouteLearnedElsewhere(NodeNum dest, uint8_t nextHop);
-    /// fw+ 13717: a reply from `p.from` reached us through `p.relay_node`, which the reply's own route did not name:
-    /// offer that neighbor as a confirmed backup (the main hop is left alone).
-    void noteReplyRelayedElsewhere(const meshtastic_MeshPacket &p) { observeBackupCandidate(&p, /*confirmed=*/true); }
+    /// fw+ 13717: a reply from `p.from` reached us through `p.relay_node`, which the reply's own route did not name.
+    /// fw+ 13719: that only shows who we hear (a neighbor may transmit strongly and receive poorly), so it is just an
+    /// observed backup; the outgoing direction is proven by noteTracedBackup.
+    void noteReplyRelayedElsewhere(const meshtastic_MeshPacket &p) { observeBackupCandidate(&p, /*confirmed=*/false); }
+    /// fw+ 13719: a traceroute we sent to `dest` was answered and its forward path left through `hopByte` (hops =
+    /// intermediate nodes). That neighbor received our packet, so it becomes the (traced) backup of `dest`, replacing
+    /// whatever was heard passively. The main and the manual hop are left alone.
+    void noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops);
+    /// fw+ 13719: true when the route to `dest` is due for a refresh: nothing is known about it, its main hop was last
+    /// learned `maxAgeMsec` ago or longer, or it has no backup or one that old.
+    bool routeNeedsRefresh(NodeNum dest, uint32_t maxAgeMsec);
 
     /// fw+: next-hop snapshot: permanent manual entries, then every node with a next hop in the NodeDB. Age and backup
     /// come from the RAM route health when it still matches the hop.
     std::vector<PublicRouteEntry> getRouteSnapshot();
+
+    /// fw+ 13719: full node number of the one direct neighbor whose last byte is [hop]; 0 when none or ambiguous.
+    uint32_t fullNodeOfHop(uint8_t hop);
 
     /**
      * Send a packet
@@ -203,6 +218,8 @@ class NextHopRouter : public FloodingRouter
     constexpr static uint32_t BACKUP_CONFIRMED_HOLD_MSEC = 30UL * 60 * 1000;
     // ...and replaces another observed one only over fewer hops, or once that one is older than this.
     constexpr static uint32_t BACKUP_OBSERVED_HOLD_MSEC = 5UL * 60 * 1000;
+    // fw+ 13719: only another traceroute replaces a traced backup younger than this.
+    constexpr static uint32_t BACKUP_TRACED_HOLD_MSEC = 6UL * 60 * 60 * 1000;
     constexpr static uint32_t ROUTE_TTL_MSEC = 30UL * 60 * 1000; // re-discover a route unconfirmed for 30 min
     constexpr static uint8_t ROUTE_FAILURE_THRESHOLD = 3;        // consecutive un-ACKed directed deliveries -> dead
 

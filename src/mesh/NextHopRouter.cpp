@@ -249,7 +249,8 @@ void NextHopRouter::sniffReceived(const meshtastic_MeshPacket *p, const meshtast
             } else if (weWereRelayer && !wasAlreadyRelayer) {
                 // fw+ 13717: the ACK/reply came back through a neighbor that did not carry the original (a flood
                 // found another way). Not proof enough for the main hop, but that neighbor reaches p->from.
-                observeBackupCandidate(p, /*confirmed=*/true);
+                // fw+ 13719: only an observation: it shows who we hear, not who hears us.
+                observeBackupCandidate(p, /*confirmed=*/false);
             }
         }
         if (!isToUs(p)) {
@@ -724,6 +725,19 @@ RouteHealth *NextHopRouter::findRouteHealth(NodeNum dest)
     return nullptr;
 }
 
+bool NextHopRouter::routeNeedsRefresh(NodeNum dest, uint32_t maxAgeMsec)
+{
+    const RouteHealth *h = findRouteHealth(dest);
+    if (!h)
+        return true;
+    const uint32_t now = Time::stampMillis();
+    if ((uint32_t)(now - h->learnedAtMsec) >= maxAgeMsec)
+        return true;
+    if (h->backupNextHop == NO_NEXT_HOP_PREFERENCE || h->backupAtMsec == 0)
+        return true;
+    return (uint32_t)(now - h->backupAtMsec) >= maxAgeMsec;
+}
+
 RouteHealth *NextHopRouter::getOrAllocRouteHealth(NodeNum dest, uint32_t now)
 {
     if (dest == 0 || !routeHealth)
@@ -868,6 +882,9 @@ void NextHopRouter::offerBackupNextHop(RouteHealth &h, uint8_t hop, uint8_t kind
             h.backupHops = hops;
         return;
     }
+    if (kind < BACKUP_TRACED && h.backupKind == BACKUP_TRACED && h.backupNextHop != NO_NEXT_HOP_PREFERENCE &&
+        (uint32_t)(now - h.backupAtMsec) < BACKUP_TRACED_HOLD_MSEC)
+        return; // a hop our own traceroute went out through is not displaced by what we merely heard
     if (kind == BACKUP_OBSERVED && h.backupNextHop != NO_NEXT_HOP_PREFERENCE) {
         const uint32_t age = (uint32_t)(now - h.backupAtMsec);
         if (h.backupKind == BACKUP_CONFIRMED && age < BACKUP_CONFIRMED_HOLD_MSEC)
@@ -875,7 +892,7 @@ void NextHopRouter::offerBackupNextHop(RouteHealth &h, uint8_t hop, uint8_t kind
         if (h.backupKind == BACKUP_OBSERVED && hops >= h.backupHops && age < BACKUP_OBSERVED_HOLD_MSEC)
             return; // no better and the current one is fresh: no flapping between neighbors
     }
-    LOG_DEBUG("Backup next hop of 0x%08x: 0x%x (%s, %u hops)", h.dest, hop, kind == BACKUP_CONFIRMED ? "confirmed" : "observed",
+    LOG_DEBUG("Backup next hop of 0x%08x: 0x%x (%s, %u hops)", h.dest, hop, kind == BACKUP_TRACED ? "traced" : kind == BACKUP_CONFIRMED ? "confirmed" : "observed",
               hops);
     h.backupNextHop = hop;
     h.backupKind = kind;
@@ -925,6 +942,53 @@ void NextHopRouter::observeBackupCandidate(const meshtastic_MeshPacket *p, bool 
     offerBackupNextHop(*h, relay, confirmed ? BACKUP_CONFIRMED : BACKUP_OBSERVED, hops < 0 ? 0xFF : (uint8_t)hops, now);
 }
 
+void NextHopRouter::noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops)
+{
+    if (!nodeDB || dest == 0 || isBroadcast(dest) || hopByte == NO_NEXT_HOP_PREFERENCE)
+        return;
+    if (hopByte == nodeDB->getLastByteOfNodeNum(getNodeNum()))
+        return;
+    RouteHealth *h = findRouteHealth(dest);
+    meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(dest);
+    const auto *m = findPermanentManualRoute(dest);
+    const uint8_t storedHop = n ? n->next_hop : NO_NEXT_HOP_PREFERENCE;
+    // Only for a node we route to already, as for every other backup.
+    if (!h && storedHop == NO_NEXT_HOP_PREFERENCE && !m)
+        return;
+    // The route array is unauthenticated: the byte must name exactly one direct neighbor.
+    if (nodeDB->resolveLastByte(hopByte, /*requireDirectNeighbor=*/true).status != LastByteResolution::Unique)
+        return;
+    const uint32_t now = Time::stampMillis();
+    // The main hop expired (unconfirmed for too long, or failed out) and a trace has just shown a working way: that is
+    // the main hop now (the expired one becomes the backup), not merely a backup. A permanent manual hop stays.
+    if (!m && h && h->lastNextHop != NO_NEXT_HOP_PREFERENCE && isRouteStale(*h, now)) {
+        LOG_INFO("Main next hop 0x%x of 0x%08x expired; traceroute shows 0x%x", h->lastNextHop, dest, hopByte);
+        if (n)
+            n->next_hop = hopByte;
+        noteRouteLearned(dest, hopByte, now);
+#if HAS_TRAFFIC_MANAGEMENT
+        if (trafficManagementModule)
+            trafficManagementModule->setNextHop(dest, hopByte);
+#endif
+        return;
+    }
+    if ((h && hopByte == h->lastNextHop) || hopByte == storedHop || (m && hopByte == nodeDB->getLastByteOfNodeNum(m->next_hop)))
+        return; // already the main or the manual hop
+    if (!h) {
+        for (uint16_t i = 0; routeHealth && i < ROUTE_HEALTH_MAX && !h; i++) {
+            if (routeHealth[i].dest == 0) {
+                h = &routeHealth[i];
+                *h = RouteHealth{};
+                h->dest = dest;
+                h->learnedAtMsec = Time::skipZero(now);
+            }
+        }
+        if (!h)
+            return;
+    }
+    offerBackupNextHop(*h, hopByte, BACKUP_TRACED, hops, now);
+}
+
 bool NextHopRouter::tryBackupNextHop(PendingPacket &pending)
 {
     meshtastic_MeshPacket *pkt = pending.packet;
@@ -963,6 +1027,16 @@ bool NextHopRouter::tryBackupNextHop(PendingPacket &pending)
     return true;
 }
 
+// fw+ 13719: the node a next-hop byte stands for, when exactly one direct neighbor has it; 0 otherwise (the byte alone
+// is all that is stored for a learned hop).
+uint32_t NextHopRouter::fullNodeOfHop(uint8_t hop)
+{
+    if (hop == NO_NEXT_HOP_PREFERENCE || !nodeDB)
+        return 0;
+    ResolvedNode r = nodeDB->resolveLastByte(hop, /*requireDirectNeighbor=*/true);
+    return r.status == LastByteResolution::Unique ? r.num : 0;
+}
+
 std::vector<NextHopRouter::PublicRouteEntry> NextHopRouter::getRouteSnapshot()
 {
     std::vector<PublicRouteEntry> out;
@@ -979,6 +1053,7 @@ std::vector<NextHopRouter::PublicRouteEntry> NextHopRouter::getRouteSnapshot()
                 continue;
             PublicRouteEntry e{r.dest, nodeDB->getLastByteOfNodeNum(r.next_hop), NO_NEXT_HOP_PREFERENCE, 0, 0};
             e.manual = true;
+            e.next_hop_node = r.next_hop; // the list keeps the full number
             const meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(r.dest);
             const RouteHealth *h = findRouteHealth(r.dest);
             if (n && n->next_hop != NO_NEXT_HOP_PREFERENCE && n->next_hop != e.next_hop)
@@ -988,6 +1063,7 @@ std::vector<NextHopRouter::PublicRouteEntry> NextHopRouter::getRouteSnapshot()
             for (const auto &m : manualHealth)
                 if (m.dest == r.dest)
                     e.consecutive_failures = m.failures;
+            e.backup_next_hop_node = fullNodeOfHop(e.backup_next_hop);
             out.push_back(e);
         }
     }
@@ -1007,6 +1083,8 @@ std::vector<NextHopRouter::PublicRouteEntry> NextHopRouter::getRouteSnapshot()
             if (h && h->lastNextHop == NO_NEXT_HOP_PREFERENCE && h->backupNextHop != n->next_hop)
                 e.backup_next_hop = h->backupNextHop;
         }
+        e.next_hop_node = fullNodeOfHop(e.next_hop);
+        e.backup_next_hop_node = fullNodeOfHop(e.backup_next_hop);
         out.push_back(e);
     }
     return out;
@@ -1040,6 +1118,7 @@ void NextHopRouter::fillManualRoutesPage(meshtastic_ModuleConfig_ManualRoutesCon
     out = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero;
     const uint32_t total = moduleConfig.has_manual_routes ? moduleConfig.manual_routes.routes_count : 0;
     out.max_routes = MANUAL_ROUTES_MAX;
+    out.auto_trace_hours = moduleConfig.has_manual_routes ? moduleConfig.manual_routes.auto_trace_hours : 0;
     out.total = total;
     out.offset = offset;
     for (uint32_t i = offset; i < total && out.routes_count < MANUAL_ROUTES_PAGE; i++)
@@ -1068,6 +1147,7 @@ NextHopRouter::ManualUpload NextHopRouter::receiveManualRoutes(const meshtastic_
 
     auto &cfg = moduleConfig.manual_routes;
     cfg = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero; // the limit, total, offset and flag are never stored
+    cfg.auto_trace_hours = chunk.auto_trace_hours; // the last chunk carries the setting
     for (const auto &r : manualUpload)
         cfg.routes[cfg.routes_count++] = r;
     manualUpload.clear();

@@ -167,10 +167,12 @@ https://github.com/brad112358/easy_E22
 // LORA MODULES
 #define USE_LLCC68
 #define USE_SX1262
-#define USE_RF95
 #define USE_SX1268
 #define USE_LR1121
+#ifndef BMNODE_LEGACY_RADIO // FW+ 2.7.14 (which ran on BM-NODE) built neither of these two
+#define USE_RF95
 #define USE_LR2021
+#endif
 
 // RF95 CONFIG
 #define LORA_DIO0 (0 + 29) // P0.29 BUSY
@@ -200,7 +202,14 @@ https://github.com/brad112358/easy_E22
                                  // so it needs connecting externally if it is used in this way
 #define SX126X_BUSY (0 + 29)     // P0.29
 #define SX126X_RESET (0 + 9)     // P0.09
-#define SX126X_RXEN (0 + 17)     // P0.17
+#ifdef BMNODE_LEGACY_RADIO
+// BM-NODE + nRF adapter (E22P and HT-RA62 both reported "no radio interface" with the plain Pro Micro build): P0.17 is
+// held HIGH from the start of the radio init, as FW+ 2.7.14 did on this board, instead of being driven as RXEN.
+#define SX126X_RXEN RADIOLIB_NC
+#define SX126X_POWER_EN (0 + 17) // P0.17
+#else
+#define SX126X_RXEN (0 + 17) // P0.17
+#endif
 // Opt in with -D PROMICRO_SX126X_TXEN when P1.06 is wired to an external PA's TXEN.
 #if defined(PROMICRO_SX126X_TXEN) && defined(PROMICRO_P106_FREE_FOR_TXEN)
 #define SX126X_TXEN (32 + 6) // P1.06

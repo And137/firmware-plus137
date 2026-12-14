@@ -18,6 +18,7 @@
 #include "StoreForwardModule.h"
 #include "BroadcastAssistModule.h"
 #include "FwPlusVersion.h"
+#include "TraceRouteModule.h"
 #include "FloodGuard.h"
 #include "AdminKeys.h"
 
@@ -70,6 +71,8 @@ uint32_t onDemandCooldownMs(uint32_t type, bool fromAdmin)
     case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
     case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS:
         return ON_DEMAND_LIST_COOLDOWN_MS * factor;
+    case meshtastic_OnDemandType_REQUEST_BACKUP_TRACE:
+        return 0; // fw+ 13719: needs an admin key, and the trace queue spaces the traceroutes itself
     default:
         return ON_DEMAND_COOLDOWN_MS * factor;
     }
@@ -109,6 +112,7 @@ bool onDemandNeedsAdminKey(uint32_t type)
     case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
     case meshtastic_OnDemandType_REQUEST_BROADCAST_ASSIST_STATS:
     case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS: // fw+ 13716
+    case meshtastic_OnDemandType_REQUEST_BACKUP_TRACE:  // fw+ 13719
         return true;
     default:
         return false;
@@ -185,6 +189,12 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
             }
             case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS: {
                 queueReply(encodeAll(createNodeIdLists()), mp);
+                break;
+            }
+            case meshtastic_OnDemandType_REQUEST_BACKUP_TRACE: {
+                // fw+ 13719: no answer; the traceroute reply refreshes the backup next hop when it arrives
+                if (traceRouteModule)
+                    traceRouteModule->queueBackupTrace(t->variant.request.target_node);
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_PING: {
@@ -818,6 +828,11 @@ meshtastic_OnDemand OnDemandModule::prepareNodeStats()
     onDemand.variant.response.response_data.node_stats.flood_guard_active = floodGuard.activeCount();
     onDemand.variant.response.response_data.node_stats.has_flood_guard_dropped = true;
     onDemand.variant.response.response_data.node_stats.flood_guard_dropped = floodGuard.droppedCount();
+    // fw+ 13719: how far the node's clock can be trusted, and what it reads (0 when it has none)
+    onDemand.variant.response.response_data.node_stats.has_rtc_quality = true;
+    onDemand.variant.response.response_data.node_stats.rtc_quality = (uint32_t)getRTCQuality();
+    onDemand.variant.response.response_data.node_stats.has_device_time = true;
+    onDemand.variant.response.response_data.node_stats.device_time = getValidTime(RTCQualityDevice);
 
     // Safety: if this NodeStats payload would exceed radio MTU, drop non-essential fields
     if (!fitsInPacket(onDemand, MAX_PACKET_SIZE))
@@ -957,6 +972,8 @@ std::vector<std::vector<uint8_t>> OnDemandModule::createSegmentedRoutingTable()
             if (e.backup_next_hop != NO_NEXT_HOP_PREFERENCE)
                 entry.backup_next_hop = e.backup_next_hop;
             entry.manual = e.manual; // fw+ 13714
+            entry.next_hop_node = e.next_hop_node;               // fw+ 13719: full numbers, 0 when unknown
+            entry.backup_next_hop_node = e.backup_next_hop_node;
             entries.push_back(entry);
         }
     }

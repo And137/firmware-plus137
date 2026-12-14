@@ -383,6 +383,22 @@ void printInfo()
     LOG_INFO("S:B:%d,%s,%s,%s", HW_VENDOR, optstr(APP_VERSION), optstr(APP_ENV), optstr(APP_REPO));
 }
 #ifndef PIO_UNIT_TESTING
+#ifdef LORA_INIT_RETRIES
+// The radio may not answer yet when the node boots (a BM-NODE restarter holds it in reset for a while after the node's
+// own reset), and the init is not tried again later: repeat it before the radio is given up.
+static std::unique_ptr<RadioInterface> initLoRaRetrying()
+{
+    auto radio = initLoRa();
+    for (int attempt = 1; !radio && attempt <= LORA_INIT_RETRIES; attempt++) {
+        LOG_WARN("LoRa init failed, retry %d of %d in %d ms", attempt, LORA_INIT_RETRIES, LORA_INIT_RETRY_MS);
+        delay(LORA_INIT_RETRY_MS);
+        radio = initLoRa();
+    }
+    return radio;
+}
+#define initLoRa initLoRaRetrying
+#endif
+
 void setup()
 {
 

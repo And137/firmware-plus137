@@ -55,6 +55,8 @@ message NodeStats {
     optional sint32 noise_floor = 40; // hydra: szum radia dBm (ta sama wartość co local_stats.noise_floor)
     optional uint32 flood_guard_active = 41; // fw+ 1377: nodes penalized by the flood guard right now
     optional uint32 flood_guard_dropped = 42; // fw+ 1377: packets dropped by the flood guard since boot
+    optional uint32 rtc_quality = 43; // fw+ 13719: clock source: 0 none, 1 device, 2 from the mesh, 3 NTP / phone, 4 GPS
+    optional uint32 device_time = 44; // fw+ 13719: the node's clock, seconds since 1970; 0 when it has no valid time
 }
 
 message RxPacketHistory {
@@ -175,12 +177,16 @@ enum OnDemandType {
     // FW+ 13716: NodeIdLists (favorites, ignored, flood guard penalties); admin key needed
     REQUEST_NODE_ID_LISTS = 30;
     RESPONSE_NODE_ID_LISTS = 31;
+    // fw+ 13719: trace the route to OnDemandRequest.target_node; the reply refreshes its backup next hop. Admin key needed, no answer
+    REQUEST_BACKUP_TRACE = 32;
     // fw+ 13711: the request needs the requester's key in our admin keys (routing table; from 13713 also routing errors, packet log, Broadcast Assist), not answered
     RESPONSE_NOT_AUTHORIZED = 34;
 }
 
 message OnDemandRequest {
     OnDemandType request_type = 1;
+    // fw+ 13719: with REQUEST_BACKUP_TRACE, the node to send a traceroute to
+    fixed32 target_node = 2;
 }
 
 message OnDemandResponse {
@@ -231,6 +237,8 @@ message RoutingTableEntry {
     RouteSource source = 6;       // origin of this entry: DV-ETX or legacy NodeDB (not sent since fw+ 13712)
     uint32 backup_next_hop = 7;   // fw+ 13712: last-byte id of the backup next hop, 0 when none
     bool manual = 8;              // fw+ 13714: next_hop is a permanent manual entry (backup = the learned hop)
+    fixed32 next_hop_node = 9;    // fw+ 13719: full node number of next_hop (only its last byte is on air), 0 when unknown
+    fixed32 backup_next_hop_node = 10; // fw+ 13719: full node number of backup_next_hop, 0 when unknown
 }
 
 message RoutingTable {
