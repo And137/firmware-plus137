@@ -630,7 +630,14 @@ bool TraceRouteModule::startTraceRoute(NodeNum node)
         setResultText("Failed to send");
         resultShowTime = millis();
         tracingNode = 0;
+
+        requestFocus();
+        UIFrameEvent e2;
+        e2.action = UIFrameEvent::Action::REGENERATE_FRAMESET;
+        notifyObservers(&e2);
+        return false;
     }
+    return true;
 }
 
 bool TraceRouteModule::sendTraceRequest(NodeNum node)
