@@ -30,3 +30,12 @@
 *NodeIdLists.ignored_ids max_count:40
 *NodeIdLists.flood_penalties max_count:8
 *FloodPenalty.strikes int_size:8
+
+# fw+ 13720 sender table
+*SenderGroup.group int_size:8
+*SenderGroup.top max_count:3
+*SenderGroup.total int_size:16
+*SenderGroup.own int_size:16
+*SenderTable.window_secs int_size:16
+*SenderTable.groups max_count:7
+*SenderTable.flood_penalties max_count:8

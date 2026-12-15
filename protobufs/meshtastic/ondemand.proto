@@ -122,6 +122,35 @@ message NodeIdLists {
     repeated FloodPenalty flood_penalties = 3;
 }
 
+// fw+ 13720: who sent the most packets of one kind that this node heard over the radio in the last hour (originator of
+// each unique packet; our own packets and duplicates are not counted). Counts come from a small heavy-hitters table,
+// so they can be a little too high for senders with a small share.
+message SenderCount {
+    fixed32 node_id = 1;
+    uint32 count = 2;
+}
+
+message SenderGroup {
+    // 0 text, 1 position, 2 node info, 3 telemetry, 4 routing and traceroute, 5 unknown (could not be decrypted), 6 other
+    uint32 group = 1;
+    // All unique packets of this kind heard in the window
+    uint32 total = 2;
+    // Loudest first, at most 3
+    repeated SenderCount top = 3;
+    // fw+ 13720: packets this node itself originated for the radio in the window (not counted in total or top); the app
+    // ranks it among the senders. Older apps ignore it.
+    uint32 own = 4;
+}
+
+message SenderTable {
+    // How much of the one-hour window the node has collected (less than 3600 s soon after a reboot)
+    uint32 window_secs = 1;
+    // Each packet of the answer carries some of the groups; the app joins them by group number
+    repeated SenderGroup groups = 2;
+    // The nodes the flood guard punishes right now (FloodPenalty is defined with NodeIdLists), at most 8
+    repeated FloodPenalty flood_penalties = 3;
+}
+
 message ExchangeEntry {
     uint32 from_node = 1;
     uint32 to_node = 2;
@@ -179,6 +208,9 @@ enum OnDemandType {
     RESPONSE_NODE_ID_LISTS = 31;
     // fw+ 13719: trace the route to OnDemandRequest.target_node; the reply refreshes its backup next hop. Admin key needed, no answer
     REQUEST_BACKUP_TRACE = 32;
+    // fw+ 13720: SenderTable, the loudest originators of the last hour per kind of packet; admin key needed
+    REQUEST_SENDER_TABLE = 35;
+    RESPONSE_SENDER_TABLE = 36;
     // fw+ 13711: the request needs the requester's key in our admin keys (routing table; from 13713 also routing errors, packet log, Broadcast Assist), not answered
     RESPONSE_NOT_AUTHORIZED = 34;
 }
@@ -208,6 +240,8 @@ message OnDemandResponse {
         BroadcastAssistStats broadcast_assist_stats=14;
         // fw+ 13716 full favorite / ignored lists
         NodeIdLists node_id_lists=16;
+        // fw+ 13720: the loudest senders of the last hour
+        SenderTable sender_table=17;
     }
     // fw+ 13713: with RESPONSE_NOT_AUTHORIZED, the request type that was refused
     OnDemandType refused_request = 15;

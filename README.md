@@ -70,8 +70,9 @@ from build 1378; a phone can connect next to the gateway from build 1379, the ap
 (OnDemand), telemetry and position limiters,
 opportunistic flooding, NodeMod / SignalReply, Wi-Fi and Bluetooth TX power settings, and extra
 diagnostics (channel utilization, flash and heap counters, relay and duplicate counters).
-Wi-Fi / Bluetooth TX power settings and the NodeDB write fixes apply to Hydra only; the other boards have the
-FW+ modules and statistics.
+The Wi-Fi / Bluetooth TX power settings (`wifi_power`, `bt_power`) apply to every ESP32 board (the Bluetooth power is
+read when Bluetooth starts, so a change needs a restart); nRF52 and RP2040 ignore them. The NodeDB write fixes apply to Hydra only; the other boards have the
+FW+ modules and statistics. The Wi-Fi / Bluetooth power code has been tested on Hydra only so far.
 Based on upstream `develop` from 2026-11-02.
 
 ## Version string

@@ -20,6 +20,7 @@
 #include "FwPlusVersion.h"
 #include "TraceRouteModule.h"
 #include "FloodGuard.h"
+#include "SenderStats.h"
 #include "AdminKeys.h"
 
 
@@ -54,6 +55,8 @@ constexpr uint8_t ON_DEMAND_LIMIT_ENTRIES = 16;
 constexpr uint32_t ON_DEMAND_COOLDOWN_MS = 25 * 1000;
 constexpr uint32_t ON_DEMAND_LIST_COOLDOWN_MS = 55 * 1000;
 constexpr uint32_t ON_DEMAND_NON_ADMIN_FACTOR = 3;
+// fw+ 13720: the sender table is open to every node, but a node without our admin key may ask for it only this often.
+constexpr uint32_t ON_DEMAND_SENDER_TABLE_OTHERS_COOLDOWN_MS = 10 * 60 * 1000;
 
 struct OnDemandAnswered {
     NodeNum from;
@@ -71,6 +74,8 @@ uint32_t onDemandCooldownMs(uint32_t type, bool fromAdmin)
     case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
     case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS:
         return ON_DEMAND_LIST_COOLDOWN_MS * factor;
+    case meshtastic_OnDemandType_REQUEST_SENDER_TABLE: // fw+ 13720: open to everyone, but others wait long
+        return fromAdmin ? ON_DEMAND_LIST_COOLDOWN_MS : ON_DEMAND_SENDER_TABLE_OTHERS_COOLDOWN_MS;
     case meshtastic_OnDemandType_REQUEST_BACKUP_TRACE:
         return 0; // fw+ 13719: needs an admin key, and the trace queue spaces the traceroutes itself
     default:
@@ -189,6 +194,10 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
             }
             case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS: {
                 queueReply(encodeAll(createNodeIdLists()), mp);
+                break;
+            }
+            case meshtastic_OnDemandType_REQUEST_SENDER_TABLE: {
+                queueReply(encodeAll(createSenderTable()), mp);
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_BACKUP_TRACE: {
@@ -408,6 +417,80 @@ std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createNodeIdLi
                 return true;
             },
             [](meshtastic_NodeIdLists &l) { l.flood_penalties_count--; });
+    }
+    for (auto &pkt : packets)
+        pkt->packet_total = packets.size();
+    return packets;
+}
+
+// fw+ 13720: the loudest senders of the last hour per kind of packet (SenderStats). Each packet carries as many groups as
+// fit, with the collected window; the app joins the packets by group number. Groups nobody sent anything in are left out.
+std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createSenderTable()
+{
+    std::vector<std::unique_ptr<meshtastic_OnDemand>> packets;
+    auto newPacket = [&packets]() -> meshtastic_SenderTable & {
+        std::unique_ptr<meshtastic_OnDemand> onDemand(new meshtastic_OnDemand);
+        *onDemand = meshtastic_OnDemand_init_zero;
+        onDemand->which_variant = meshtastic_OnDemand_response_tag;
+        onDemand->variant.response.response_type = meshtastic_OnDemandType_RESPONSE_SENDER_TABLE;
+        onDemand->variant.response.which_response_data = meshtastic_OnDemandResponse_sender_table_tag;
+        onDemand->variant.response.response_data.sender_table.window_secs = senderStats.windowSecs();
+        onDemand->has_packet_index = true;
+        onDemand->packet_index = packets.size() + 1;
+        onDemand->has_packet_total = true;
+        packets.push_back(std::move(onDemand));
+        return packets.back()->variant.response.response_data.sender_table;
+    };
+    meshtastic_SenderTable *table = &newPacket();
+    for (uint8_t g = 0; g < SenderStats::GROUPS; g++) {
+        const uint32_t total = senderStats.total((SenderStats::Group)g);
+        const uint32_t own = senderStats.ownTotal((SenderStats::Group)g);
+        if (total == 0 && own == 0)
+            continue;
+        meshtastic_SenderGroup group = meshtastic_SenderGroup_init_zero;
+        group.group = g;
+        group.total = total > UINT16_MAX ? UINT16_MAX : total;
+        group.own = own > UINT16_MAX ? UINT16_MAX : own;
+        SenderStats::Top top[SenderStats::TOP];
+        const uint8_t n = senderStats.top((SenderStats::Group)g, top);
+        for (uint8_t i = 0; i < n; i++) {
+            group.top[i].node_id = top[i].node;
+            group.top[i].count = top[i].count;
+        }
+        group.top_count = n;
+        table->groups[table->groups_count++] = group;
+        if (!fitsInPacket(*packets.back(), MAX_PACKET_SIZE)) {
+            table->groups_count--;
+            if (table->groups_count == 0)
+                continue; // a single group always fits an empty packet; never loop
+            table = &newPacket();
+            table->groups[table->groups_count++] = group;
+        }
+    }
+    // The nodes the flood guard punishes right now ride along, so one request shows who talks most and who was stopped.
+    FloodGuard::Penalty penalties[FloodGuard::MAX_ENTRIES];
+    const uint8_t penalized = floodGuard.activePenalties(penalties, FloodGuard::MAX_ENTRIES);
+    const pb_size_t penaltyCap = sizeof(table->flood_penalties) / sizeof(table->flood_penalties[0]);
+    // Adds [penalty] to [t] (the table of the newest packet) unless the array is full or the packet would grow too big.
+    auto addPenalty = [&](meshtastic_SenderTable &t, const meshtastic_FloodPenalty &penalty) {
+        if (t.flood_penalties_count >= penaltyCap)
+            return false;
+        t.flood_penalties[t.flood_penalties_count++] = penalty;
+        if (fitsInPacket(*packets.back(), MAX_PACKET_SIZE))
+            return true;
+        t.flood_penalties_count--;
+        return false;
+    };
+    for (uint8_t i = 0; i < penalized; i++) {
+        meshtastic_FloodPenalty penalty = meshtastic_FloodPenalty_init_zero;
+        penalty.node_id = penalties[i].node;
+        penalty.penalty_secs = penalties[i].remainingSecs;
+        penalty.strikes = penalties[i].strikes;
+        if (!addPenalty(*table, penalty)) {
+            table = &newPacket();
+            if (!addPenalty(*table, penalty))
+                break; // a single penalty always fits an empty packet; never loop
+        }
     }
     for (auto &pkt : packets)
         pkt->packet_total = packets.size();

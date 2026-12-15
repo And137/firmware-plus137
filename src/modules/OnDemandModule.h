@@ -43,6 +43,7 @@ class OnDemandModule : private concurrency::OSThread, public ProtobufModule<mesh
     std::vector<std::unique_ptr<meshtastic_OnDemand>> createSegmentedNodeList(bool directOnly = false);
     std::vector<std::unique_ptr<meshtastic_OnDemand>> createRecentNodeList();
     std::vector<std::unique_ptr<meshtastic_OnDemand>> createNodeIdLists();      // fw+ 13716
+    std::vector<std::unique_ptr<meshtastic_OnDemand>> createSenderTable();      // fw+ 13720
     std::vector<std::unique_ptr<meshtastic_OnDemand>> packNodeList(const std::vector<meshtastic_NodeEntry> &entries,
                                                                    meshtastic_OnDemandType responseType);
     void fillNodeEntry(const meshtastic_NodeInfoLite *node, meshtastic_NodeEntry &entry);

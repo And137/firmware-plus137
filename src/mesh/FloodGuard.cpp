@@ -1,5 +1,6 @@
 // fw+ 1377 flood guard, adapted from duraseb's NodeRateLimiter (see FloodGuard.h).
 #include "FloodGuard.h"
+#include "SenderStats.h"
 #include "NodeDB.h"
 #include "configuration.h"
 #include <Arduino.h>
@@ -114,6 +115,7 @@ bool FloodGuard::isPenalized(NodeNum from)
 
 bool FloodGuard::noteUnique(const meshtastic_MeshPacket *p)
 {
+    senderStats.note(p); // fw+ 13720: every unique radio packet, whether or not the flood guard is on
     if (!enabled() || exempt(p->from))
         return false;
 

@@ -31,6 +31,7 @@
 #endif
 #include "Default.h"
 #include "FloodGuard.h"
+#include "SenderStats.h"
 #ifdef FWPLUS_BLE_UDP_BRIDGE
 #include "platform/nrf52/BleUdpBridge.h"
 #endif
@@ -504,6 +505,10 @@ ErrorCode Router::sendLocal(meshtastic_MeshPacket *p, RxSource src)
 
         return ERRNO_NO_INTERFACES;
     } else {
+        // fw+ 13720: one count per packet this node originates for the radio; retries and relays do not pass here.
+        if (src != RX_SRC_RADIO)
+            senderStats.noteOwn(p);
+
         // Coordinates never go out on the event channel: any local originator (phone, module, UI) that aimed
         // one there is moved onto the position channel instead. Before the loopback below so the local copy
         // carries the channel it will actually be sent on.
