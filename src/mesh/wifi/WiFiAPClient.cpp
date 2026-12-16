@@ -325,12 +325,12 @@ static int32_t reconnectWiFi()
                     wifiConnectAttempts++;
                 WiFi.begin(wifiName, wifiPsw);
 #if defined(ARCH_ESP32)
-                // hydra: moc nadawania Wi-Fi z config.lora.wifi_power (dBm, zakres 2..21; 0 = domyślna z HYDRA_WIFI_TX_POWER_QDBM).
+                // hydra: moc nadawania Wi-Fi z config.lora.wifi_power (dBm, zakres 2..21; 0 = domyślna z ESP32_WIFI_TX_POWER_QDBM).
                 // ESP-IDF przyjmuje jednostkę 0,25 dBm (8..84).
                 {
                     int dbm = config.lora.wifi_power;
-#if defined(HYDRA_WIFI_TX_POWER_QDBM)
-                    int qdbm = HYDRA_WIFI_TX_POWER_QDBM;
+#if defined(ESP32_WIFI_TX_POWER_QDBM)
+                    int qdbm = ESP32_WIFI_TX_POWER_QDBM;
 #else
                     int qdbm = 0;
 #endif

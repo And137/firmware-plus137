@@ -47,8 +47,9 @@ class DeviceTelemetryModule : private concurrency::OSThread,
     // fw+: local_stats_extended to mesh, gated by node_mod_admin.local_stats_extended_over_mesh_enabled
     meshtastic_Telemetry getLocalStatsExtendedTelemetry();
     void sendLocalStatsExtendedToMesh();
-    // fw+ 1376: one cycle per hour (was 5 minutes); local_stats and local_stats_extended share it.
-    uint32_t sendLocalStatsExtendedIntervalMs = 60 * SECONDS_IN_MINUTE * 1000;
+    // fw+ 13721: one cycle every 4 hours (1376-13720: every hour), fixed, not scaled with the number of online nodes
+    // (a node database that is full never counts more than its capacity); local_stats and local_stats_extended share it.
+    static constexpr uint32_t localStatsMeshIntervalMs = 4 * 60 * SECONDS_IN_MINUTE * 1000;
     uint32_t lastSentLocalStatsExtendedToMesh = 0;
 
     // fw+: rx packet history for local_stats_extended. Index 0 is the open 10-minute bucket, 1..5 are the

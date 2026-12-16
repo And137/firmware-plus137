@@ -99,28 +99,36 @@ suffix (`R`, `P`, `PR`).
   onto the drive.
 - **Linux:** unpack `meshtasticd-<version>-linux-<arch>.tar.gz` and follow its `README.txt`.
 
+## Settings for every board (userprefs)
+
+`userprefs.ini` in the repository root holds the build settings that apply to **every** board, ESP32, nRF52 and RP2040
+alike: node name, role, initial TX power, router telemetry floor, NeighborInfo on the default channel, fixed position and
+the Wi-Fi TX power of an ESP32. All lines are off; remove the leading `;` to switch one on. The file is in git, so it must
+hold nothing private.
+
+Private values (Wi-Fi name and password, admin public keys) go to `userprefs.local.ini`: copy
+`userprefs.local.ini.example`, fill it in, and it is added after `userprefs.ini` on every build. It is ignored by git.
+Admin keys (up to three, base64 as the app shows them) are converted at build time by
+`extra_scripts/userprefs_admin_keys.py`; an invalid key stops the build. `USERPREFS_*` values are applied on the first
+boot after a clean flash or a factory reset. A board's own settings (for Hydra, below) come after these and win.
+
 ## Hydra configuration
 
-All Hydra settings live in the `[hydra_userprefs]` section at the top of
-`variants/esp32/diy/hydra/platformio.ini` and apply to every Hydra environment.
+The Hydra-only settings live in the `[hydra_userprefs]` section at the top of
+`variants/esp32/diy/hydra/platformio.ini` and apply to every Hydra environment. Node name, fixed position, Wi-Fi client
+and admin keys moved to `userprefs.ini` / `userprefs.local.ini` (above).
 Values marked `USERPREFS_*` are applied on the first boot after a clean flash or a factory reset.
 
 | Option | Default | Effect |
 | ------ | ------- | ------ |
 | `ota_loader` | `yes` | Adds the Meshtastic OTA loader (`mt-esp32-ota.bin`, partition `ota_1`) to `factory.bin` and to upload. |
-| `USERPREFS_CONFIG_OWNER_LONG_NAME` / `_SHORT_NAME` | off | Node name. |
 | `USERPREFS_CONFIG_DEVICE_ROLE` + `USERPREFS_ALLOW_ROUTER_ROLES` | `ROUTER_LATE` | Initial role; router roles are allowed. |
 | `HYDRA_NO_USER_BUTTON` | on | No user button on GPIO39; comment out on boards that have one (with a pull-up). |
 | `USERPREFS_LORACONFIG_TX_POWER` | `2` | Initial LoRa power on the SX1262 chip, dBm. The E22P amplifier adds gain; measure and tune. |
-| `ROUTER_MIN_TELEMETRY_INTERVAL_SECS` | `14400` | Lowest telemetry interval for ROUTER / ROUTER_LATE (upstream 12 h). |
-| `NEIGHBORINFO_ALLOW_DEFAULT_CHANNEL` | `1` | NeighborInfo over LoRa also on the default channel (interval floor 4 h). |
 | `HYDRA_NODEDB_ATOMIC_SAVE` | `1` | Write `nodes.proto` via temp file + rename; a crash during the write keeps the old database. |
 | `HYDRA_NODEDB_DEFER_WHILE_BLE` | `1800000` | Hold routine NodeDB flash writes while a phone is connected over BLE, at most this many ms. |
-| `USERPREFS_FIXED_GPS*` | off | Fixed position. |
-| `USERPREFS_NETWORK_WIFI_*` | off | Wi-Fi client (disables Bluetooth on ESP32). |
-| `HYDRA_WIFI_TX_POWER_QDBM` | `8` | Wi-Fi TX power in 0.25 dBm, range 8..84. |
+| `ESP32_WIFI_TX_POWER_QDBM` | `8` | Wi-Fi TX power in 0.25 dBm, range 8..84. |
 | `newlib_nano` | `no` | Full newlib: keeps `memcpy`/`memset` in IRAM. Needed for Bluetooth on the classic ESP32. |
-| `admin_keys` | empty | Up to three admin public keys in base64, as shown in the app. |
 
 ## Change log
 

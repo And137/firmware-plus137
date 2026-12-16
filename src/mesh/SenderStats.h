@@ -5,12 +5,12 @@
 #include <stdint.h>
 
 /**
- * fw+ 13720: who sent the most packets of each kind that this node heard over the radio in the last hour.
+ * fw+ 13720: who sent the most packets of each kind that this node heard over the radio in the last two hours.
  *
  * The caller passes every unique radio packet once (after duplicate filtering, never our own). The originator is counted
  * in a small heavy-hitters table (Space-Saving) per kind of packet, so the memory is fixed and does not grow with the
- * number of nodes: a sender that has more than 1/SLOTS of the packets of a kind in a bin is always in the table. The hour
- * is BINS bins of BIN_MS; the oldest bin is cleared when a new one starts, so the window is between 45 and 60 minutes.
+ * number of nodes: a sender that has more than 1/SLOTS of the packets of a kind in a bin is always in the table. The window
+ * is BINS bins of BIN_MS; the oldest bin is cleared when a new one starts, so the window is between 1 h 30 min and 2 h.
  * Counts live in RAM only and start from zero after a reboot (see windowSecs()). About 1 KB, no heap.
  */
 class SenderStats
@@ -20,7 +20,7 @@ class SenderStats
 
     static constexpr uint8_t SLOTS = 5;
     static constexpr uint8_t BINS = 4;
-    static constexpr uint32_t BIN_MS = 15u * 60u * 1000u;
+    static constexpr uint32_t BIN_MS = 30u * 60u * 1000u;
     static constexpr uint8_t TOP = 3;
 
     struct Top {

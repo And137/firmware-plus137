@@ -83,3 +83,6 @@ AGENTS.md
 CLAUDE.md
 .github/copilot-instructions.md
 .claude/
+
+# private FW+137 build settings (Wi-Fi, admin keys); see userprefs.local.ini.example
+userprefs.local.ini

@@ -38,36 +38,33 @@ def readProps(prefsLoc, buildSuffix=""):
     # "short" stays plain x.y.z because it feeds the .deb version string.
     verObj["display"] = verObj["short"]
 
-    # Try to find current build SHA if if the workspace is clean.  This could fail if git is not installed
+    # hydra: the version with the FW+ build number must not depend on git: a copy of the tree without .git (for example
+    # the space-free copy used for local ESP32 builds) otherwise got a plain "2.8.3", and the app then took the node
+    # for an old firmware and hid the FW+ screens.
+    sha = None
     try:
         # Pin abbreviation length to keep local builds and CI matching (avoid auto-shortening)
         sha = (
-            subprocess.check_output(["git", "rev-parse", "--short=7", "HEAD"])
+            subprocess.check_output(["git", "rev-parse", "--short=7", "HEAD"], stderr=subprocess.DEVNULL)
             .decode("utf-8")
             .strip()
         )
-        isDirty = (
-            subprocess.check_output(["git", "diff", "HEAD"]).decode("utf-8").strip()
-        )
-        suffix = sha
-        # if isDirty:
-        #     # short for 'dirty', we want to keep our verstrings source for protobuf reasons
-        #     suffix = sha + "-d"
-        verObj["long"] = "{}.{}".format(verObj["short"], suffix)
-        hydraBuild = readHydraBuild(os.path.dirname(os.path.abspath(prefsLoc)))
-        if hydraBuild is not None:
-            # "2.8.3.1371": the commit sha stays in "deb" and in git, firmware_version only fits 17 chars
-            fwPlusVersion = "{}{}".format(HYDRA_SERIES, hydraBuild)
-            hydraVersion = "{}.{}{}".format(verObj["short"], fwPlusVersion, buildSuffix)[:MAX_VERSION_LEN]
-            verObj["fw_plus_version"] = fwPlusVersion
-            verObj["long"] = hydraVersion
-            verObj["display"] = hydraVersion
+    except Exception:
+        sha = None
+    if sha:
+        verObj["long"] = "{}.{}".format(verObj["short"], sha)
         verObj["deb"] = "{}.{}~{}{}".format(verObj["short"], run_number, build_location, sha)
-    except:
-        # print("Unexpected error:", sys.exc_info()[0])
-        # traceback.print_exc()
+    else:
         verObj["long"] = verObj["short"]
         verObj["deb"] = "{}.{}~{}".format(verObj["short"], run_number, build_location)
+    hydraBuild = readHydraBuild(os.path.dirname(os.path.abspath(prefsLoc)))
+    if hydraBuild is not None:
+        # "2.8.3.1371": the commit sha stays in "deb" and in git, firmware_version only fits 17 chars
+        fwPlusVersion = "{}{}".format(HYDRA_SERIES, hydraBuild)
+        hydraVersion = "{}.{}{}".format(verObj["short"], fwPlusVersion, buildSuffix)[:MAX_VERSION_LEN]
+        verObj["fw_plus_version"] = fwPlusVersion
+        verObj["long"] = hydraVersion
+        verObj["display"] = hydraVersion
 
     # print("firmware version " + verStr)
     return verObj

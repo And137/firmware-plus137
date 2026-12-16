@@ -44,19 +44,17 @@ int32_t OnDemandModule::runOnce()
 }
 
 // fw+ 1374: answer each (requester, request type) at most once per cooldown, so one client cannot load the mesh with
-// repeated statistics requests: 25 s, 55 s for the multi-packet lists (a little under the app cooldowns of 30 / 60 s, so
+// repeated statistics requests. fw+ 13721: requests signed with one of our admin keys wait 55 s, 115 s for the
+// multi-packet lists; anyone else waits 295 s, 595 s for the lists (each 5 s under the app's 1 / 2 / 5 / 10 minutes, so
 // mesh delays never drop an allowed repeat). Requests from our own phone are not limited.
-// fw+ 13713: those times hold only for requests signed with one of our admin keys; anyone else waits three times as
-// long (75 s / 165 s, app 90 s / 180 s).
 // Static table, least recently answered entry replaced: no heap use.
 namespace
 {
 constexpr uint8_t ON_DEMAND_LIMIT_ENTRIES = 16;
-constexpr uint32_t ON_DEMAND_COOLDOWN_MS = 25 * 1000;
-constexpr uint32_t ON_DEMAND_LIST_COOLDOWN_MS = 55 * 1000;
-constexpr uint32_t ON_DEMAND_NON_ADMIN_FACTOR = 3;
-// fw+ 13720: the sender table is open to every node, but a node without our admin key may ask for it only this often.
-constexpr uint32_t ON_DEMAND_SENDER_TABLE_OTHERS_COOLDOWN_MS = 10 * 60 * 1000;
+constexpr uint32_t ON_DEMAND_COOLDOWN_MS = 55 * 1000;
+constexpr uint32_t ON_DEMAND_LIST_COOLDOWN_MS = 115 * 1000;
+constexpr uint32_t ON_DEMAND_NON_ADMIN_COOLDOWN_MS = 295 * 1000;
+constexpr uint32_t ON_DEMAND_NON_ADMIN_LIST_COOLDOWN_MS = 595 * 1000;
 
 struct OnDemandAnswered {
     NodeNum from;
@@ -67,19 +65,17 @@ OnDemandAnswered onDemandAnswered[ON_DEMAND_LIMIT_ENTRIES] = {};
 
 uint32_t onDemandCooldownMs(uint32_t type, bool fromAdmin)
 {
-    const uint32_t factor = fromAdmin ? 1 : ON_DEMAND_NON_ADMIN_FACTOR;
     switch (type) {
     case meshtastic_OnDemandType_REQUEST_NODES_DIRECT_ONLINE:
     case meshtastic_OnDemandType_REQUEST_ROUTING_TABLE:
     case meshtastic_OnDemandType_REQUEST_PACKET_EXCHANGE_HISTORY:
     case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS:
-        return ON_DEMAND_LIST_COOLDOWN_MS * factor;
-    case meshtastic_OnDemandType_REQUEST_SENDER_TABLE: // fw+ 13720: open to everyone, but others wait long
-        return fromAdmin ? ON_DEMAND_LIST_COOLDOWN_MS : ON_DEMAND_SENDER_TABLE_OTHERS_COOLDOWN_MS;
+    case meshtastic_OnDemandType_REQUEST_SENDER_TABLE: // fw+ 13720: open to everyone, a list like the others
+        return fromAdmin ? ON_DEMAND_LIST_COOLDOWN_MS : ON_DEMAND_NON_ADMIN_LIST_COOLDOWN_MS;
     case meshtastic_OnDemandType_REQUEST_BACKUP_TRACE:
         return 0; // fw+ 13719: needs an admin key, and the trace queue spaces the traceroutes itself
     default:
-        return ON_DEMAND_COOLDOWN_MS * factor;
+        return fromAdmin ? ON_DEMAND_COOLDOWN_MS : ON_DEMAND_NON_ADMIN_COOLDOWN_MS;
     }
 }
 
@@ -423,7 +419,7 @@ std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createNodeIdLi
     return packets;
 }
 
-// fw+ 13720: the loudest senders of the last hour per kind of packet (SenderStats). Each packet carries as many groups as
+// fw+ 13720: the loudest senders of the last two hours per kind of packet (SenderStats). Each packet carries as many groups as
 // fit, with the collected window; the app joins the packets by group number. Groups nobody sent anything in are left out.
 std::vector<std::unique_ptr<meshtastic_OnDemand>> OnDemandModule::createSenderTable()
 {

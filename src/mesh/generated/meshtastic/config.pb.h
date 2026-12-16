@@ -688,7 +688,7 @@ typedef struct _meshtastic_Config_LoRaConfig {
     meshtastic_Config_LoRaConfig_FEM_LNA_Mode fem_lna_mode;
     /* Don't use radiolib to initialize the radio, instead listen for a serialHal connection */
     bool serial_hal_only;
-    /* hydra: moc Wi-Fi w dBm (zakres 2..21, poza zakresem obcinane). 0 = domyślna (HYDRA_WIFI_TX_POWER_QDBM) */
+    /* hydra: moc Wi-Fi w dBm (zakres 2..21, poza zakresem obcinane). 0 = domyślna (ESP32_WIFI_TX_POWER_QDBM) */
     int32_t wifi_power;
     /* hydra: moc Bluetooth w dBm (zakres -12..9, poza zakresem obcinane). 0 = domyślna (+9 dBm) */
     int32_t bt_power;

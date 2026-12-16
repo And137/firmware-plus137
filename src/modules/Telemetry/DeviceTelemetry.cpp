@@ -83,12 +83,13 @@ int32_t DeviceTelemetryModule::runOnce()
                            config.device.role != meshtastic_Config_DeviceConfig_Role_REPEATER &&
                            config.device.role != meshtastic_Config_DeviceConfig_Role_CLIENT_HIDDEN;
     const bool chainedWithLocalStats = moduleConfig.node_mod_admin.local_stats_over_mesh_enabled;
+    const uint32_t localStatsIntervalMs = localStatsMeshIntervalMs;
 
     if (moduleConfig.node_mod_admin.local_stats_extended_over_mesh_enabled && meshGates) {
         const bool due = chainedWithLocalStats
-                             ? (localStatsExtendedPending && Throttle::hasElapsed(lastSentLocalStatsToMesh, sendLocalStatsExtendedIntervalMs))
+                             ? (localStatsExtendedPending && Throttle::hasElapsed(lastSentLocalStatsToMesh, localStatsIntervalMs))
                              : (lastSentLocalStatsExtendedToMesh == 0 ||
-                                Throttle::hasElapsed(lastSentLocalStatsExtendedToMesh, sendLocalStatsExtendedIntervalMs));
+                                Throttle::hasElapsed(lastSentLocalStatsExtendedToMesh, localStatsIntervalMs));
         if (due) {
             sendLocalStatsExtendedToMesh();
             lastSentLocalStatsExtendedToMesh = Time::skipZero(Time::getMillis());
@@ -97,7 +98,7 @@ int32_t DeviceTelemetryModule::runOnce()
     }
 
     if (chainedWithLocalStats && meshGates &&
-        (lastSentLocalStatsToMesh == 0 || Throttle::hasElapsed(lastSentLocalStatsToMesh, sendLocalStatsExtendedIntervalMs))) {
+        (lastSentLocalStatsToMesh == 0 || Throttle::hasElapsed(lastSentLocalStatsToMesh, localStatsIntervalMs))) {
         sendLocalStatsToMesh();
         lastSentLocalStatsToMesh = Time::skipZero(Time::getMillis());
         localStatsExtendedPending = true;
