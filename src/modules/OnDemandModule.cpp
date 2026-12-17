@@ -44,15 +44,15 @@ int32_t OnDemandModule::runOnce()
 }
 
 // fw+ 1374: answer each (requester, request type) at most once per cooldown, so one client cannot load the mesh with
-// repeated statistics requests. fw+ 13721: requests signed with one of our admin keys wait 55 s, 115 s for the
-// multi-packet lists; anyone else waits 295 s, 595 s for the lists (each 5 s under the app's 1 / 2 / 5 / 10 minutes, so
+// repeated statistics requests. fw+ 13721: requests signed with one of our admin keys wait 55 s (fw+ 13722: the
+// multi-packet lists too, were 115 s); anyone else waits 295 s, 595 s for the lists (each 5 s under the app's 1 / 2 / 5 / 10 minutes, so
 // mesh delays never drop an allowed repeat). Requests from our own phone are not limited.
 // Static table, least recently answered entry replaced: no heap use.
 namespace
 {
 constexpr uint8_t ON_DEMAND_LIMIT_ENTRIES = 16;
 constexpr uint32_t ON_DEMAND_COOLDOWN_MS = 55 * 1000;
-constexpr uint32_t ON_DEMAND_LIST_COOLDOWN_MS = 115 * 1000;
+constexpr uint32_t ON_DEMAND_LIST_COOLDOWN_MS = 55 * 1000;
 constexpr uint32_t ON_DEMAND_NON_ADMIN_COOLDOWN_MS = 295 * 1000;
 constexpr uint32_t ON_DEMAND_NON_ADMIN_LIST_COOLDOWN_MS = 595 * 1000;
 

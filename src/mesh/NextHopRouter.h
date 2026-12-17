@@ -68,6 +68,15 @@ struct RouteHealth {
     uint8_t backupKind = 0;
     /// fw+ 13717: hops the packet that showed the backup had taken from `dest` (0xFF unknown).
     uint8_t backupHops = 0xFF;
+    /// fw+ 13722: a different relay that brought an ACK while the main hop was healthy, and how many such ACKs came in a
+    /// row; the main hop is replaced only on the second one (or a shorter way, or when it stops being healthy).
+    uint8_t candidateHop = NO_NEXT_HOP_PREFERENCE;
+    uint8_t candidateCount = 0;
+    /// fw+ 13722: hops the ACK that last confirmed the main hop had taken (0xFF unknown); a shorter way replaces it at once.
+    uint8_t mainHops = 0xFF;
+    /// fw+ 13722: moving average of deliveries over the main hop (0 bad .. 255 good); a hop that keeps failing between
+    /// successes is not defended against a candidate.
+    uint8_t hopScore = 128;
     /// fw+ 13717: millis() when the backup was set or last seen working again.
     uint32_t backupAtMsec = 0;
 };
@@ -169,10 +178,9 @@ class NextHopRouter : public FloodingRouter
     /// fw+ 13719: a traceroute we sent to `dest` was answered and its forward path left through `hopByte` (hops =
     /// intermediate nodes). That neighbor received our packet, so it becomes the (traced) backup of `dest`, replacing
     /// whatever was heard passively. The main and the manual hop are left alone.
-    void noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops);
-    /// fw+ 13719: true when the route to `dest` is due for a refresh: nothing is known about it, its main hop was last
-    /// learned `maxAgeMsec` ago or longer, or it has no backup or one that old.
-    bool routeNeedsRefresh(NodeNum dest, uint32_t maxAgeMsec);
+    /// fw+ 13722: `hopNode` is the full number the trace names (0 when unknown); a node we know under that number is
+    /// accepted even when it is not a fresh direct neighbor in the NodeDB (the trace went out through it).
+    void noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops, NodeNum hopNode = 0);
 
     /// fw+: next-hop snapshot: permanent manual entries, then every node with a next hop in the NodeDB. Age and backup
     /// come from the RAM route health when it still matches the hop.
@@ -220,6 +228,12 @@ class NextHopRouter : public FloodingRouter
     constexpr static uint32_t BACKUP_OBSERVED_HOLD_MSEC = 5UL * 60 * 1000;
     // fw+ 13719: only another traceroute replaces a traced backup younger than this.
     constexpr static uint32_t BACKUP_TRACED_HOLD_MSEC = 6UL * 60 * 60 * 1000;
+    // fw+ 13722: a healthy main hop is replaced only after this many ACKs in a row through the same other relay...
+    constexpr static uint8_t MAIN_HOP_SWITCH_CONFIRMATIONS = 2;
+    // ...and is "healthy" while no delivery failed since the last success and its score is at least this.
+    constexpr static uint8_t MAIN_HOP_HEALTHY_SCORE = 96;
+    // fw+ 13722: a backup that was only observed, and not seen for this long, is not tried; the packet floods instead.
+    constexpr static uint32_t BACKUP_OBSERVED_USE_MAX_MSEC = 30UL * 60 * 1000;
     constexpr static uint32_t ROUTE_TTL_MSEC = 30UL * 60 * 1000; // re-discover a route unconfirmed for 30 min
     constexpr static uint8_t ROUTE_FAILURE_THRESHOLD = 3;        // consecutive un-ACKed directed deliveries -> dead
 
@@ -313,6 +327,9 @@ class NextHopRouter : public FloodingRouter
     /// Record that we (re)learned `nextHop` for `dest`. Resets the failure count only when the hop
     /// changed (so a flapping reverse-path re-learn of the same dead hop still ages out).
     void noteRouteLearned(NodeNum dest, uint8_t nextHop, uint32_t now);
+    /// fw+ 13722: true when an ACK through `newHop` should not replace the healthy main hop of `dest` yet; the hop is then
+    /// kept as a confirmed backup and counted as a candidate.
+    bool holdMainHop(NodeNum dest, uint8_t newHop, int8_t hops, uint32_t now);
     /// Record an end-to-end delivery success to `dest` (clears failures, refreshes freshness).
     void noteRouteSuccess(NodeNum dest, uint32_t now);
     /// Record that a directed delivery to `dest` went un-ACKed (no-op if we hold no record).

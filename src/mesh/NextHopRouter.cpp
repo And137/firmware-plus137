@@ -230,18 +230,26 @@ void NextHopRouter::sniffReceived(const meshtastic_MeshPacket *p, const meshtast
                 // even more collision-prone and must never store an ambiguous byte either. Ambiguous/unknown
                 // -> store nothing and keep flooding (safe).
                 if (nodeDB->resolveUniqueLastByte(p->relay_node, /*requireDirectNeighbor=*/false)) {
-                    if (origTx && origTx->next_hop != p->relay_node) { // Not already set
-                        LOG_INFO("Update next hop of 0x%08x to 0x%x from ACK/reply (was relayer %d we were sole %d)", p->from,
-                                 p->relay_node, wasAlreadyRelayer, weWereSoleRelayer);
-                        origTx->next_hop = p->relay_node;
-                    }
-                    noteRouteLearned(p->from, p->relay_node, Time::stampMillis()); // M3: anchor freshness (hot or overflow route)
+                    const int8_t ackHops = getHopsAway(*p);
+                    if (holdMainHop(p->from, p->relay_node, ackHops, Time::stampMillis())) {
+                        // fw+ 13722: the main hop is healthy; this relay is a backup until it proves itself again.
+                        LOG_DEBUG("Keep next hop of 0x%08x; 0x%x only a candidate", p->from, p->relay_node);
+                    } else {
+                        if (origTx && origTx->next_hop != p->relay_node) { // Not already set
+                            LOG_INFO("Update next hop of 0x%08x to 0x%x from ACK/reply (was relayer %d we were sole %d)", p->from,
+                                     p->relay_node, wasAlreadyRelayer, weWereSoleRelayer);
+                            origTx->next_hop = p->relay_node;
+                        }
+                        noteRouteLearned(p->from, p->relay_node, Time::stampMillis()); // M3: anchor freshness (hot or overflow route)
+                        if (RouteHealth *h = findRouteHealth(p->from))
+                            h->mainHops = ackHops < 0 ? 0xFF : (uint8_t)ackHops;
 #if HAS_TRAFFIC_MANAGEMENT
-                    // Mirror the confirmed (and now unique-resolved) hop into the TMM overflow cache so it
-                    // survives even when the source isn't (or is no longer) in the hot NodeDB.
-                    if (trafficManagementModule)
-                        trafficManagementModule->setNextHop(p->from, p->relay_node);
+                        // Mirror the confirmed (and now unique-resolved) hop into the TMM overflow cache so it
+                        // survives even when the source isn't (or is no longer) in the hot NodeDB.
+                        if (trafficManagementModule)
+                            trafficManagementModule->setNextHop(p->from, p->relay_node);
 #endif
+                    }
                 } else {
                     LOG_DEBUG("Not learning next hop for 0x%08x: relay byte 0x%x ambiguous/unknown; keep flooding", p->from,
                               p->relay_node);
@@ -725,19 +733,6 @@ RouteHealth *NextHopRouter::findRouteHealth(NodeNum dest)
     return nullptr;
 }
 
-bool NextHopRouter::routeNeedsRefresh(NodeNum dest, uint32_t maxAgeMsec)
-{
-    const RouteHealth *h = findRouteHealth(dest);
-    if (!h)
-        return true;
-    const uint32_t now = Time::stampMillis();
-    if ((uint32_t)(now - h->learnedAtMsec) >= maxAgeMsec)
-        return true;
-    if (h->backupNextHop == NO_NEXT_HOP_PREFERENCE || h->backupAtMsec == 0)
-        return true;
-    return (uint32_t)(now - h->backupAtMsec) >= maxAgeMsec;
-}
-
 RouteHealth *NextHopRouter::getOrAllocRouteHealth(NodeNum dest, uint32_t now)
 {
     if (dest == 0 || !routeHealth)
@@ -784,11 +779,46 @@ void NextHopRouter::noteRouteLearned(NodeNum dest, uint8_t nextHop, uint32_t now
             clearBackup(*h); // the backup is the main hop now
         h->lastNextHop = nextHop;
         h->consecutiveFailures = 0;
+        h->candidateHop = NO_NEXT_HOP_PREFERENCE; // fw+ 13722: a clean slate for the new main hop
+        h->candidateCount = 0;
+        h->mainHops = 0xFF;
+        h->hopScore = 128;
         if (oldHopUsable)
             offerBackupNextHop(*h, oldHop, BACKUP_CONFIRMED, 0xFF, now);
+    } else {
+        // fw+ 13722: the same main hop confirmed again: a success, and no other relay is "in a row" any more.
+        h->hopScore += (uint8_t)((255 - h->hopScore) >> 3);
+        h->candidateHop = NO_NEXT_HOP_PREFERENCE;
+        h->candidateCount = 0;
     }
     // `now` is a parameter, so guard at the store too: 0 is the empty-slot marker.
     h->learnedAtMsec = Time::skipZero(now);
+}
+
+bool NextHopRouter::holdMainHop(NodeNum dest, uint8_t newHop, int8_t hops, uint32_t now)
+{
+    RouteHealth *h = findRouteHealth(dest);
+    meshtastic_NodeInfoLite *n = nodeDB ? nodeDB->getMeshNode(dest) : nullptr;
+    // Only a main hop that is in force: a record, the stored hop agreeing with it, a different relay on the ACK.
+    if (!h || !n || h->lastNextHop == NO_NEXT_HOP_PREFERENCE || n->next_hop != h->lastNextHop || h->lastNextHop == newHop ||
+        findPermanentManualRoute(dest))
+        return false;
+    // Not proven healthy (failures, too old, an unreliable score): the new relay may take over at once.
+    if (h->consecutiveFailures > 0 || isRouteStale(*h, now) || h->hopScore < MAIN_HOP_HEALTHY_SCORE)
+        return false;
+    // A shorter way is worth the change.
+    if (hops >= 0 && h->mainHops != 0xFF && (uint8_t)hops < h->mainHops)
+        return false;
+    if (h->candidateHop != newHop) {
+        h->candidateHop = newHop;
+        h->candidateCount = 1;
+    } else if (h->candidateCount < 255) {
+        h->candidateCount++;
+    }
+    if (h->candidateCount >= MAIN_HOP_SWITCH_CONFIRMATIONS)
+        return false; // the second ACK in a row through the same other relay: it takes over
+    offerBackupNextHop(*h, newHop, BACKUP_CONFIRMED, hops < 0 ? 0xFF : (uint8_t)hops, now);
+    return true;
 }
 
 void NextHopRouter::noteRouteLearnedElsewhere(NodeNum dest, uint8_t nextHop)
@@ -803,6 +833,7 @@ void NextHopRouter::noteRouteSuccess(NodeNum dest, uint32_t now)
     if (!h)
         return; // only routes we actually learned have health to refresh
     h->consecutiveFailures = 0;
+    h->hopScore += (uint8_t)((255 - h->hopScore) >> 3); // fw+ 13722
     h->learnedAtMsec = Time::skipZero(now); // a parameter, so guard at the store too
 }
 
@@ -813,6 +844,7 @@ void NextHopRouter::noteRouteFailure(NodeNum dest)
         return; // nothing to penalize (we were flooding, or never learned a route here)
     if (h->consecutiveFailures < 255)
         h->consecutiveFailures++;
+    h->hopScore -= (uint8_t)(h->hopScore >> 2); // fw+ 13722
 }
 
 bool NextHopRouter::isRouteStale(const RouteHealth &h, uint32_t now) const
@@ -942,7 +974,7 @@ void NextHopRouter::observeBackupCandidate(const meshtastic_MeshPacket *p, bool 
     offerBackupNextHop(*h, relay, confirmed ? BACKUP_CONFIRMED : BACKUP_OBSERVED, hops < 0 ? 0xFF : (uint8_t)hops, now);
 }
 
-void NextHopRouter::noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops)
+void NextHopRouter::noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops, NodeNum hopNode)
 {
     if (!nodeDB || dest == 0 || isBroadcast(dest) || hopByte == NO_NEXT_HOP_PREFERENCE)
         return;
@@ -953,11 +985,19 @@ void NextHopRouter::noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops
     const auto *m = findPermanentManualRoute(dest);
     const uint8_t storedHop = n ? n->next_hop : NO_NEXT_HOP_PREFERENCE;
     // Only for a node we route to already, as for every other backup.
-    if (!h && storedHop == NO_NEXT_HOP_PREFERENCE && !m)
+    if (!h && storedHop == NO_NEXT_HOP_PREFERENCE && !m) {
+        LOG_INFO("Traced backup for 0x%08x not saved: no route to it", dest);
         return;
-    // The route array is unauthenticated: the byte must name exactly one direct neighbor.
-    if (nodeDB->resolveLastByte(hopByte, /*requireDirectNeighbor=*/true).status != LastByteResolution::Unique)
+    }
+    // The route array is unauthenticated, so the node it names must be one we know. fw+ 13722: the trace went out through
+    // it, so it need not be a fresh direct neighbor in the NodeDB (we may hear it only through others), and its byte may
+    // fit several neighbors; the full number from the trace settles which node it is.
+    const meshtastic_NodeInfoLite *hopInfo = hopNode ? nodeDB->getMeshNode(hopNode) : nullptr;
+    const bool hopKnown = hopInfo && !nodeInfoLiteIsIgnored(hopInfo) && nodeDB->getLastByteOfNodeNum(hopNode) == hopByte;
+    if (!hopKnown && nodeDB->resolveLastByte(hopByte, /*requireDirectNeighbor=*/true).status == LastByteResolution::None) {
+        LOG_INFO("Traced backup 0x%x for 0x%08x not saved: 0x%08x is not a node we know", hopByte, dest, hopNode);
         return;
+    }
     const uint32_t now = Time::stampMillis();
     // The main hop expired (unconfirmed for too long, or failed out) and a trace has just shown a working way: that is
     // the main hop now (the expired one becomes the backup), not merely a backup. A permanent manual hop stays.
@@ -998,10 +1038,20 @@ bool NextHopRouter::tryBackupNextHop(PendingPacket &pending)
     if (!h || pkt->next_hop == NO_NEXT_HOP_PREFERENCE || h->backupNextHop == NO_NEXT_HOP_PREFERENCE ||
         h->backupNextHop == pkt->next_hop || findPermanentManualRoute(pkt->to))
         return false;
+    // fw+ 13722: a backup that was only heard (never carried traffic or traced) and not seen for 30 minutes may be gone.
+    if (h->backupKind == BACKUP_OBSERVED &&
+        (uint32_t)(Time::stampMillis() - h->backupAtMsec) >= BACKUP_OBSERVED_USE_MAX_MSEC) {
+        clearBackup(*h);
+        return false;
+    }
     const uint8_t backup = h->backupNextHop;
+    const uint8_t backupKind = h->backupKind;
     // Use the backup only once per route, and only while its byte still names one reachable neighbor.
     clearBackup(*h);
-    if (nodeDB->resolveLastByte(backup, /*requireDirectNeighbor=*/true).status != LastByteResolution::Unique)
+    // fw+ 13722: a traced backup is a hop our own trace went out through: it need not be a fresh direct neighbor and its
+    // byte may fit several nodes. The others need exactly one reachable direct neighbor.
+    if (backupKind != BACKUP_TRACED &&
+        nodeDB->resolveLastByte(backup, /*requireDirectNeighbor=*/true).status != LastByteResolution::Unique)
         return false;
     // A neighbor that already relayed this packet (often the one we got it from) would only send it back to us.
     if (wasRelayer(backup, pkt->id, getFrom(pkt)))
@@ -1118,7 +1168,6 @@ void NextHopRouter::fillManualRoutesPage(meshtastic_ModuleConfig_ManualRoutesCon
     out = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero;
     const uint32_t total = moduleConfig.has_manual_routes ? moduleConfig.manual_routes.routes_count : 0;
     out.max_routes = MANUAL_ROUTES_MAX;
-    out.auto_trace_hours = moduleConfig.has_manual_routes ? moduleConfig.manual_routes.auto_trace_hours : 0;
     out.total = total;
     out.offset = offset;
     for (uint32_t i = offset; i < total && out.routes_count < MANUAL_ROUTES_PAGE; i++)
@@ -1147,7 +1196,6 @@ NextHopRouter::ManualUpload NextHopRouter::receiveManualRoutes(const meshtastic_
 
     auto &cfg = moduleConfig.manual_routes;
     cfg = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero; // the limit, total, offset and flag are never stored
-    cfg.auto_trace_hours = chunk.auto_trace_hours; // the last chunk carries the setting
     for (const auto &r : manualUpload)
         cfg.routes[cfg.routes_count++] = r;
     manualUpload.clear();

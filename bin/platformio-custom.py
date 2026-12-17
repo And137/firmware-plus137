@@ -370,6 +370,7 @@ BOARD_VERSION_SUFFIX = {
     "rak4631": "Rak",
     # fw+ 1375: more boards
     "tbeam": "Tb",
+    "tbeam_psram": "TbR",
     "tbeam-s3-core": "TbS3",
     "heltec-wireless-paper": "HeWP",
     "tlora-v2-1-1_6": "TL16",

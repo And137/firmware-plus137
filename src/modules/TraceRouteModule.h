@@ -92,11 +92,8 @@ class TraceRouteModule : public ProtobufModule<meshtastic_RouteDiscovery>,
     constexpr static uint32_t BACKUP_TRACE_SPACING_MSEC = 10500;      // the phone link allows one trace per 10 s
     constexpr static uint32_t BACKUP_TRACE_IDLE_MSEC = 10UL * 60 * 1000; // how often an idle module looks at its setting
     constexpr static size_t BACKUP_TRACE_QUEUE_MAX = 32;
-    constexpr static uint32_t BACKUP_TRACE_MIN_HOURS = 3;   // shortest automatic cycle
-    constexpr static uint32_t BACKUP_TRACE_MAX_HOURS = 168; // longest automatic cycle (a week)
     std::vector<NodeNum> backupQueue;
     uint32_t lastBackupSendMs = 0;
-    uint32_t lastBackupRoundMs = 0;
 };
 
 extern TraceRouteModule *traceRouteModule;

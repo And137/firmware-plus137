@@ -304,6 +304,8 @@ void TraceRouteModule::updateNextHops(const meshtastic_MeshPacket &p, meshtastic
         }
 
         if (nextHop == NODENUM_BROADCAST) {
+            if (isToUs(&p))
+                LOG_INFO("Traceroute reply from 0x%08x: first hop on the way there is unknown, no backup saved", p.from);
             return;
         }
         uint8_t nextHopByte = nodeDB->getLastByteOfNodeNum(nextHop);
@@ -313,7 +315,7 @@ void TraceRouteModule::updateNextHops(const meshtastic_MeshPacket &p, meshtastic
         // hear, this proves our transmission gets through: it becomes the traced backup of the destination, whichever
         // way the reply came back. A late reply is saved the same way.
         if (isToUs(&p) && router)
-            static_cast<NextHopRouter *>(router)->noteTracedBackup(p.from, nextHopByte, r->route_count);
+            static_cast<NextHopRouter *>(router)->noteTracedBackup(p.from, nextHopByte, r->route_count, nextHop);
 
         // The route array is unauthenticated payload, so only learn from it when the node it names as our
         // next hop is the one that actually relayed this packet to us. Otherwise a forged response could
@@ -666,9 +668,8 @@ bool TraceRouteModule::sendTraceRequest(NodeNum node)
 }
 
 // ---------------------------------------------------------------------------
-// fw+ 13719: refresh of the backup next hops by traceroute. One engine for both ways in: a destination queued by the
-// app over OnDemand (remote or local) and the periodic round over the manual next hop list. The reply of each trace is
-// handled by updateNextHops, whenever it arrives.
+// fw+ 13719: refresh of the backup next hops by traceroute: a destination queued by the app over OnDemand (remote or
+// local). The reply of each trace is handled by updateNextHops, whenever it arrives. (13722: the periodic round is gone.)
 // ---------------------------------------------------------------------------
 
 void TraceRouteModule::queueBackupTrace(NodeNum node)
@@ -687,32 +688,10 @@ void TraceRouteModule::queueBackupTrace(NodeNum node)
 int32_t TraceRouteModule::serviceBackupTraces()
 {
     const uint32_t now = Time::skipZero(Time::stampMillis());
-    if (backupQueue.empty()) {
-        const uint32_t hours = moduleConfig.has_manual_routes ? moduleConfig.manual_routes.auto_trace_hours : 0;
-        if (hours == 0)
-            return BACKUP_TRACE_IDLE_MSEC; // off: look again later, in case it was switched on
-        if (lastBackupRoundMs == 0)
-            lastBackupRoundMs = now; // the first round comes one period after boot, not at once
-        // 3 hours at least, so a short setting cannot flood the mesh with traces; 168 hours (a week) at most.
-        const uint32_t clamped = hours < BACKUP_TRACE_MIN_HOURS ? BACKUP_TRACE_MIN_HOURS
-                                 : hours > BACKUP_TRACE_MAX_HOURS ? BACKUP_TRACE_MAX_HOURS
-                                                                  : hours;
-        const uint32_t periodMsec = clamped * 3600UL * 1000UL;
-        if ((uint32_t)(now - lastBackupRoundMs) < periodMsec)
-            return BACKUP_TRACE_IDLE_MSEC;
-        lastBackupRoundMs = now;
-        // Only the destinations whose route is older than the period minus 30 minutes (or that have no backup yet): a
-        // fresh one needs no airtime, and the margin keeps one refreshed just after the last round from waiting a
-        // whole extra period.
-        const uint32_t staleMsec = periodMsec - 30UL * 60UL * 1000UL;
-        for (pb_size_t i = 0; i < moduleConfig.manual_routes.routes_count; i++) {
-            const NodeNum dest = moduleConfig.manual_routes.routes[i].dest;
-            if (!router || static_cast<NextHopRouter *>(router)->routeNeedsRefresh(dest, staleMsec))
-                queueBackupTrace(dest);
-        }
-        if (backupQueue.empty())
-            return BACKUP_TRACE_IDLE_MSEC;
-    }
+    // fw+ 13722: no periodic round any more (it walked every node the router knew on a big NodeDB). Only what the app queued
+    // over OnDemand is traced, one destination at a time.
+    if (backupQueue.empty())
+        return BACKUP_TRACE_IDLE_MSEC;
     // Spacing from the last trace; a destination waits while the channel or the airtime budget is busy.
     const uint32_t sinceLast = (uint32_t)(now - lastBackupSendMs);
     if (lastBackupSendMs != 0 && sinceLast < BACKUP_TRACE_SPACING_MSEC)

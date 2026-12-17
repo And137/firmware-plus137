@@ -25,6 +25,7 @@ Fork of the Meshtastic firmware `develop` branch with the FW+ additions, for Mes
 | `heltec-v4` | Heltec WiFi LoRa 32 V4 (ESP32-S3, SX1262, OLED), from build 1373 | - | `He4` |
 | `rak4631` | RAK WisBlock 4631 (nRF52840, SX1262, optional RAK1921 OLED), from build 1374 | - | `Rak` |
 | `tbeam` | LILYGO T-Beam (ESP32), from build 1375 | - | `Tb` |
+| `tbeam_psram` | LILYGO T-Beam v1.0 / v1.1 with PSRAM (ESP32-WROVER), up to 500 nodes; not for a T-Beam without PSRAM | - | `TbR` |
 | `tlora-v2-1-1_6` | LILYGO T-LoRa V2.1-1.6 (ESP32), from build 1375 | - | `TL16` |
 | `tbeam-s3-core` | LILYGO T-Beam Supreme / S3 Core (ESP32-S3), from build 1375 | - | `TbS3` |
 | `heltec-wireless-paper` | Heltec Wireless Paper (ESP32-S3, e-paper), from build 1375 | - | `HeWP` |

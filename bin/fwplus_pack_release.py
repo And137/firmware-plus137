@@ -25,14 +25,14 @@ BASE = "{major}.{minor}.{build}".format(**{k: v.strip() for k, v in _props["VERS
 SUF = {"hydra": "Hy", "hydra_psram": "HyR", "hydraE22P": "HyP", "hydraE22P_psram": "HyPR",
        "seeed-xiao-s3": "Xs", "heltec-wsl-v3": "HeW", "heltec-v3": "He3", "heltec-v4": "He4",
        "nrf52_promicro_diy_tcxo": "nF", "nrf52_promicro_diy_bmnode": "nB", "seeed_xiao_nrf52840_kit": "Xn", "rak4631": "Rak",
-       "tbeam": "Tb", "tlora-v2-1-1_6": "TL16", "tbeam-s3-core": "TbS3", "heltec-wireless-paper": "HeWP",
+       "tbeam": "Tb", "tbeam_psram": "TbR", "tlora-v2-1-1_6": "TL16", "tbeam-s3-core": "TbS3", "heltec-wireless-paper": "HeWP",
        "station-g2": "SG2", "t-deck": "TD", "t-echo": "TE", "heltec-mesh-node-t114": "T114",
        "heltec-mesh-node-t096": "T96", "tracker-t1000-e": "T1k", "heltec-mesh-pocket-5000-inkhud": "MP5",
        "heltec-mesh-pocket-10000-inkhud": "MP10", "rp2040-lora": "R24", "picow": "PiW", "native": "Lx",
        "rak_killer_v2": "RK2", "nrf52_promicro_diy_tcxo_bleudp": "BnF", "rak4631_bleudp": "BRak",
        "seeed_xiao_nrf52840_kit_bleudp": "BXn", "rak_killer_v2_bleudp": "BRK2"}
 HYDRA = ["hydra", "hydra_psram", "hydraE22P", "hydraE22P_psram"]
-ESP32 = ["tbeam", "tlora-v2-1-1_6"]   # classic ESP32 boards other than Hydra, with the OTA loader from 1375
+ESP32 = ["tbeam", "tbeam_psram", "tlora-v2-1-1_6"]   # classic ESP32 boards other than Hydra, with the OTA loader from 1375
 ESP32S3 = ["seeed-xiao-s3", "heltec-wsl-v3", "heltec-v3", "heltec-v4",
            "tbeam-s3-core", "heltec-wireless-paper", "station-g2", "t-deck"]
 NRF52 = ["nrf52_promicro_diy_tcxo", "nrf52_promicro_diy_bmnode", "seeed_xiao_nrf52840_kit", "rak4631", "t-echo", "heltec-mesh-node-t114",

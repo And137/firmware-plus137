@@ -106,6 +106,12 @@ static_assert(sizeof(meshtastic_NodeInfoLite) <= 130, "NodeInfoLite size increas
 #include "Esp.h"
 static inline int get_max_num_nodes()
 {
+#ifdef BOARD_HAS_PSRAM
+    // fw+ 13722: 500 nodes on every ESP32-S3 board with PSRAM (2 MB Heltec V4 and up). About 170 B per node (130 B hot
+    // entry + 40 B packet history) all land in PSRAM as one big block, so 500 nodes cost about 85 KB of it, and nodes.proto
+    // (119 B per node, about 60 KB) fits the smallest 1.5 MB filesystem. The satellite maps stay at 250 (internal SRAM).
+    return 500;
+#endif
     uint32_t flash_size = ESP.getFlashChipSize() / (1024 * 1024); // Convert Bytes to MB
     if (flash_size >= 15) {
         return 250;
