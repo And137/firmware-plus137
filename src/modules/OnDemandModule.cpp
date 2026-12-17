@@ -73,6 +73,7 @@ uint32_t onDemandCooldownMs(uint32_t type, bool fromAdmin)
     case meshtastic_OnDemandType_REQUEST_SENDER_TABLE: // fw+ 13720: open to everyone, a list like the others
         return fromAdmin ? ON_DEMAND_LIST_COOLDOWN_MS : ON_DEMAND_NON_ADMIN_LIST_COOLDOWN_MS;
     case meshtastic_OnDemandType_REQUEST_BACKUP_TRACE:
+    case meshtastic_OnDemandType_REQUEST_MANUAL_ROUTE_TEST: // fw+ 13723
         return 0; // fw+ 13719: needs an admin key, and the trace queue spaces the traceroutes itself
     default:
         return fromAdmin ? ON_DEMAND_COOLDOWN_MS : ON_DEMAND_NON_ADMIN_COOLDOWN_MS;
@@ -114,6 +115,7 @@ bool onDemandNeedsAdminKey(uint32_t type)
     case meshtastic_OnDemandType_REQUEST_BROADCAST_ASSIST_STATS:
     case meshtastic_OnDemandType_REQUEST_NODE_ID_LISTS: // fw+ 13716
     case meshtastic_OnDemandType_REQUEST_BACKUP_TRACE:  // fw+ 13719
+    case meshtastic_OnDemandType_REQUEST_MANUAL_ROUTE_TEST: // fw+ 13723
         return true;
     default:
         return false;
@@ -200,6 +202,12 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
                 // fw+ 13719: no answer; the traceroute reply refreshes the backup next hop when it arrives
                 if (traceRouteModule)
                     traceRouteModule->queueBackupTrace(t->variant.request.target_node);
+                break;
+            }
+            case meshtastic_OnDemandType_REQUEST_MANUAL_ROUTE_TEST: {
+                // fw+ 13723: the answer follows from the traceroute reply (or its timeout), see TraceRouteModule
+                if (traceRouteModule)
+                    traceRouteModule->queueManualTest(t->variant.request.target_node, mp.from, mp.channel);
                 break;
             }
             case meshtastic_OnDemandType_REQUEST_PING: {
@@ -1032,6 +1040,31 @@ void OnDemandModule::sendPacketToRequester(const meshtastic_OnDemand &demand_pac
     }else{
         service->sendToMesh(p, RX_SRC_LOCAL, false);
     }
+}
+
+void OnDemandModule::sendManualRouteResult(NodeNum requester, uint8_t channel, NodeNum dest, NodeNum manualHop, uint8_t result,
+                                           NodeNum altHop)
+{
+    std::unique_ptr<meshtastic_OnDemand> answer(new meshtastic_OnDemand);
+    *answer = meshtastic_OnDemand_init_zero;
+    answer->which_variant = meshtastic_OnDemand_response_tag;
+    answer->variant.response.response_type = meshtastic_OnDemandType_RESPONSE_MANUAL_ROUTE_TEST;
+    answer->variant.response.which_response_data = meshtastic_OnDemandResponse_routing_table_tag;
+    meshtastic_RoutingTable &list = answer->variant.response.response_data.routing_table;
+    meshtastic_RoutingTableEntry &e = list.routes[0];
+    e = meshtastic_RoutingTableEntry_init_zero;
+    e.dest = dest;
+    e.next_hop = manualHop ? nodeDB->getLastByteOfNodeNum(manualHop) : 0;
+    e.next_hop_node = manualHop;
+    e.backup_next_hop_node = altHop;
+    e.backup_next_hop = altHop ? nodeDB->getLastByteOfNodeNum(altHop) : 0;
+    e.confidence = result;
+    e.manual = true;
+    list.routes_count = 1;
+    meshtastic_MeshPacket to = meshtastic_MeshPacket_init_zero;
+    to.from = requester;
+    to.channel = channel;
+    sendPacketToRequester(*answer, to);
 }
 
 std::vector<std::vector<uint8_t>> OnDemandModule::createSegmentedRoutingTable()

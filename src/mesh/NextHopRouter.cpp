@@ -999,6 +999,19 @@ void NextHopRouter::noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops
         return;
     }
     const uint32_t now = Time::stampMillis();
+    // fw+ 13723: a destination with a permanent manual entry: the refresh doubles as a test of it. The trace went out
+    // through the first hop it names; when that is the manual hop, the manual route works (failures forgotten, rest ends).
+    if (m) {
+        if (hopByte == nodeDB->getLastByteOfNodeNum(m->next_hop)) {
+            LOG_INFO("Manual next hop 0x%x of 0x%08x works: the traceroute went out and back through it", hopByte, dest);
+            noteManualRouteSuccess(dest);
+            noteManualAlternative(dest, NO_NEXT_HOP_PREFERENCE);
+            return;
+        }
+        noteManualAlternative(dest, hopByte);
+        LOG_INFO("Manual next hop 0x%x of 0x%08x not used by the traceroute (it went via 0x%x)",
+                 nodeDB->getLastByteOfNodeNum(m->next_hop), dest, hopByte);
+    }
     // The main hop expired (unconfirmed for too long, or failed out) and a trace has just shown a working way: that is
     // the main hop now (the expired one becomes the backup), not merely a backup. A permanent manual hop stays.
     if (!m && h && h->lastNextHop != NO_NEXT_HOP_PREFERENCE && isRouteStale(*h, now)) {
@@ -1195,6 +1208,11 @@ NextHopRouter::ManualUpload NextHopRouter::receiveManualRoutes(const meshtastic_
         return ManualUpload::Collected;
 
     auto &cfg = moduleConfig.manual_routes;
+    std::vector<NodeNum> removedCandidates; // fw+ 13723: the permanent entries of the list being replaced
+    if (moduleConfig.has_manual_routes)
+        for (pb_size_t i = 0; i < cfg.routes_count; i++)
+            if (cfg.routes[i].permanent)
+                removedCandidates.push_back(cfg.routes[i].dest);
     cfg = meshtastic_ModuleConfig_ManualRoutesConfig_init_zero; // the limit, total, offset and flag are never stored
     for (const auto &r : manualUpload)
         cfg.routes[cfg.routes_count++] = r;
@@ -1203,6 +1221,9 @@ NextHopRouter::ManualUpload NextHopRouter::receiveManualRoutes(const meshtastic_
     sanitizeManualRoutes(cfg);
     moduleConfig.has_manual_routes = true;
     LOG_INFO("Manual next hops: list replaced, %u entries", (unsigned)cfg.routes_count);
+    for (NodeNum dest : removedCandidates)
+        if (!findPermanentManualRoute(dest))
+            promoteAfterManualRemoval(dest); // before applyManualRoutes forgets what the tests found
     applyManualRoutes();
     return ManualUpload::Applied;
 }
@@ -1286,6 +1307,58 @@ void NextHopRouter::noteManualRouteFailure(NodeNum dest, uint32_t now)
         slot->restingSinceMsec = Time::skipZero(now);
         LOG_INFO("Manual next hop for 0x%08x failed %u times; use the learned hop for %u min", dest, slot->failures,
                  (unsigned)(MANUAL_ROUTE_REST_MSEC / 60000));
+    }
+}
+
+NodeNum NextHopRouter::manualHopNode(NodeNum dest) const
+{
+    const auto *m = findPermanentManualRoute(dest);
+    return m ? m->next_hop : 0;
+}
+
+NextHopRouter::ManualRouteHealth *NextHopRouter::manualHealthSlot(NodeNum dest)
+{
+    ManualRouteHealth *free = nullptr;
+    for (auto &m : manualHealth) {
+        if (m.dest == dest)
+            return &m;
+        if (!free && m.dest == 0)
+            free = &m;
+    }
+    if (!free)
+        free = &manualHealth[0]; // every slot names another destination (entries removed since): reuse one
+    *free = ManualRouteHealth{};
+    free->dest = dest;
+    return free;
+}
+
+void NextHopRouter::noteManualAlternative(NodeNum dest, uint8_t altHop)
+{
+    if (!findPermanentManualRoute(dest))
+        return;
+    ManualRouteHealth *slot = manualHealthSlot(dest);
+    slot->altHop = altHop;
+    slot->altAtMsec = altHop == NO_NEXT_HOP_PREFERENCE ? 0 : Time::skipZero(Time::stampMillis());
+}
+
+void NextHopRouter::promoteAfterManualRemoval(NodeNum dest)
+{
+    const uint32_t now = Time::stampMillis();
+    for (const auto &m : manualHealth) {
+        if (m.dest != dest || m.altHop == NO_NEXT_HOP_PREFERENCE || m.altAtMsec == 0 ||
+            (uint32_t)(now - m.altAtMsec) >= MANUAL_ALT_MAX_AGE_MSEC)
+            continue;
+        meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(dest);
+        if (!n)
+            return;
+        n->next_hop = m.altHop;
+        noteRouteLearned(dest, m.altHop, now); // an ordinary learned hop from here on: it ages out and can be replaced
+#if HAS_TRAFFIC_MANAGEMENT
+        if (trafficManagementModule)
+            trafficManagementModule->setNextHop(dest, m.altHop);
+#endif
+        LOG_INFO("Manual next hop of 0x%08x removed; 0x%x, which a test found working, is its next hop now", dest, m.altHop);
+        return;
     }
 }
 

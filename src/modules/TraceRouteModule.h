@@ -27,6 +27,9 @@ class TraceRouteModule : public ProtobufModule<meshtastic_RouteDiscovery>,
     void launch(NodeNum node);
     /// fw+ 13719: queue a traceroute whose reply refreshes the backup next hop of `node` (see updateNextHops).
     void queueBackupTrace(NodeNum node);
+    /// fw+ 13723: test the permanent manual next hop of `dest` with a traceroute and answer `requester` (RX_SRC_LOCAL for
+    /// our phone) once the reply is back or has timed out (see OnDemandModule::sendManualRouteResult).
+    void queueManualTest(NodeNum dest, NodeNum requester, uint8_t channel);
     void handleTraceRouteResult(const String &result);
     bool shouldDraw();
 #if HAS_SCREEN
@@ -54,6 +57,9 @@ class TraceRouteModule : public ProtobufModule<meshtastic_RouteDiscovery>,
   private:
     bool sendTraceRequest(NodeNum node);
     int32_t serviceBackupTraces();
+    int32_t serviceBackupQueue();
+    void expireManualTests(uint32_t now);
+    void completeManualTest(NodeNum dest, NodeNum firstHop);
     void setResultText(const String &text);
     void clearResultLines();
 #if HAS_SCREEN
@@ -94,6 +100,20 @@ class TraceRouteModule : public ProtobufModule<meshtastic_RouteDiscovery>,
     constexpr static size_t BACKUP_TRACE_QUEUE_MAX = 32;
     std::vector<NodeNum> backupQueue;
     uint32_t lastBackupSendMs = 0;
+    // fw+ 13723: manual-route tests waiting for their trace (queuedAtMs) or its reply (sentAtMs != 0)
+    struct ManualTest {
+        NodeNum dest;
+        NodeNum requester;
+        uint8_t channel;
+        uint32_t queuedAtMs;
+        uint32_t sentAtMs;
+        bool answered; ///< "no reply" was sent already; a late reply still gets its own answer, which replaces that one
+    };
+    constexpr static uint32_t MANUAL_TEST_REPLY_MSEC = 90UL * 1000;       // from sending the trace
+    constexpr static uint32_t MANUAL_TEST_QUEUE_MSEC = 5UL * 60 * 1000;   // from queueing, when the trace never went out
+    constexpr static uint32_t MANUAL_TEST_LATE_MSEC = 10UL * 60 * 1000;   // a late reply is still answered this long after sending
+    constexpr static uint32_t MANUAL_TEST_CHECK_MSEC = 5000;
+    std::vector<ManualTest> manualTests;
 };
 
 extern TraceRouteModule *traceRouteModule;

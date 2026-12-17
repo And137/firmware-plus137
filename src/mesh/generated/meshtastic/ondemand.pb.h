@@ -51,6 +51,9 @@ typedef enum _meshtastic_OnDemandType {
     /* fw+ 13720: SenderTable, the loudest originators of the last hour per kind of packet; admin key needed */
     meshtastic_OnDemandType_REQUEST_SENDER_TABLE = 35,
     meshtastic_OnDemandType_RESPONSE_SENDER_TABLE = 36,
+    /* fw+ 13723: test the permanent manual next hop to OnDemandRequest.target_node with a traceroute; admin key needed. The answer comes when the trace is back (or has timed out): a RoutingTable of one RoutingTableEntry (dest, next_hop and next_hop_node of the manual entry, backup_next_hop_node the hop that worked instead, confidence the result: 0 works, 1 another hop worked, 2 no reply, 3 no permanent entry) */
+    meshtastic_OnDemandType_REQUEST_MANUAL_ROUTE_TEST = 37,
+    meshtastic_OnDemandType_RESPONSE_MANUAL_ROUTE_TEST = 38,
     /* fw+ 13711: the request needs the requester's key in our admin keys (routing table; from 13713 also routing errors, packet log, Broadcast Assist), not answered */
     meshtastic_OnDemandType_RESPONSE_NOT_AUTHORIZED = 34
 } meshtastic_OnDemandType;
@@ -391,8 +394,8 @@ extern "C" {
 
 /* Helper constants for enums */
 #define _meshtastic_OnDemandType_MIN meshtastic_OnDemandType_UNKNOWN_TYPE
-#define _meshtastic_OnDemandType_MAX meshtastic_OnDemandType_RESPONSE_SENDER_TABLE
-#define _meshtastic_OnDemandType_ARRAYSIZE ((meshtastic_OnDemandType)(meshtastic_OnDemandType_RESPONSE_SENDER_TABLE+1))
+#define _meshtastic_OnDemandType_MAX meshtastic_OnDemandType_RESPONSE_MANUAL_ROUTE_TEST
+#define _meshtastic_OnDemandType_ARRAYSIZE ((meshtastic_OnDemandType)(meshtastic_OnDemandType_RESPONSE_MANUAL_ROUTE_TEST+1))
 
 #define _meshtastic_RouteSource_MIN meshtastic_RouteSource_ROUTE_SOURCE_UNSPECIFIED
 #define _meshtastic_RouteSource_MAX meshtastic_RouteSource_ROUTE_SOURCE_LEGACY

@@ -9,6 +9,7 @@
 #include "mesh/NextHopRouter.h"
 #include "mesh/Router.h"
 #include "meshUtils.h"
+#include "modules/OnDemandModule.h"
 #include <vector>
 
 #if HAS_TRAFFIC_MANAGEMENT
@@ -314,8 +315,10 @@ void TraceRouteModule::updateNextHops(const meshtastic_MeshPacket &p, meshtastic
         // (route[0], or the destination itself on a direct path). Unlike the reply's own relay, which only shows who we
         // hear, this proves our transmission gets through: it becomes the traced backup of the destination, whichever
         // way the reply came back. A late reply is saved the same way.
-        if (isToUs(&p) && router)
+        if (isToUs(&p) && router) {
             static_cast<NextHopRouter *>(router)->noteTracedBackup(p.from, nextHopByte, r->route_count, nextHop);
+            completeManualTest(p.from, nextHop); // fw+ 13723
+        }
 
         // The route array is unauthenticated payload, so only learn from it when the node it names as our
         // next hop is the one that actually relayed this packet to us. Otherwise a forged response could
@@ -685,7 +688,94 @@ void TraceRouteModule::queueBackupTrace(NodeNum node)
     setIntervalFromNow(0); // the module thread sleeps while idle
 }
 
+// fw+ 13723: results of a manual-route test (OnDemandResponse RESPONSE_MANUAL_ROUTE_TEST, confidence field)
+enum : uint8_t { MANUAL_TEST_WORKS = 0, MANUAL_TEST_OTHER_HOP = 1, MANUAL_TEST_NO_REPLY = 2, MANUAL_TEST_NO_ENTRY = 3 };
+
+void TraceRouteModule::queueManualTest(NodeNum dest, NodeNum requester, uint8_t channel)
+{
+    if (dest == 0 || isBroadcast(dest) || dest == nodeDB->getNodeNum() || !router)
+        return;
+    const NodeNum manualHop = static_cast<NextHopRouter *>(router)->manualHopNode(dest);
+    if (!manualHop) {
+        if (onDemandModule)
+            onDemandModule->sendManualRouteResult(requester, channel, dest, 0, MANUAL_TEST_NO_ENTRY, 0);
+        return;
+    }
+    for (size_t i = 0; i < manualTests.size(); i++) {
+        if (manualTests[i].dest != dest || manualTests[i].requester != requester)
+            continue;
+        if (!manualTests[i].answered)
+            return; // already waiting for its trace
+        manualTests.erase(manualTests.begin() + i); // answered "no reply" before: this is a new test
+        break;
+    }
+    if (manualTests.size() >= BACKUP_TRACE_QUEUE_MAX)
+        return;
+    manualTests.push_back({dest, requester, channel, Time::skipZero(Time::stampMillis()), 0, false});
+    queueBackupTrace(dest);
+}
+
+void TraceRouteModule::completeManualTest(NodeNum dest, NodeNum firstHop)
+{
+    for (size_t i = 0; i < manualTests.size();) {
+        const ManualTest t = manualTests[i];
+        if (t.dest != dest || t.sentAtMs == 0) {
+            i++;
+            continue;
+        }
+        manualTests.erase(manualTests.begin() + i); // fw+ 13723: also after "no reply": the late reply gets its answer
+        const NodeNum manualHop = router ? static_cast<NextHopRouter *>(router)->manualHopNode(dest) : 0;
+        uint8_t result = MANUAL_TEST_NO_ENTRY;
+        if (manualHop)
+            result = firstHop == manualHop ? MANUAL_TEST_WORKS : MANUAL_TEST_OTHER_HOP;
+        LOG_INFO("Manual route test of 0x%08x: manual hop 0x%08x, trace went out through 0x%08x (result %u)", dest, manualHop,
+                 firstHop, (unsigned)result);
+        if (onDemandModule)
+            onDemandModule->sendManualRouteResult(t.requester, t.channel, dest, manualHop, result,
+                                                  result == MANUAL_TEST_OTHER_HOP ? firstHop : 0);
+    }
+}
+
+void TraceRouteModule::expireManualTests(uint32_t now)
+{
+    for (size_t i = 0; i < manualTests.size();) {
+        const ManualTest t = manualTests[i];
+        if (t.answered) {
+            // Kept for a late reply only; forgotten after MANUAL_TEST_LATE_MSEC.
+            if ((uint32_t)(now - t.sentAtMs) >= MANUAL_TEST_LATE_MSEC)
+                manualTests.erase(manualTests.begin() + i);
+            else
+                i++;
+            continue;
+        }
+        const bool late = t.sentAtMs != 0 ? (uint32_t)(now - t.sentAtMs) >= MANUAL_TEST_REPLY_MSEC
+                                          : (uint32_t)(now - t.queuedAtMs) >= MANUAL_TEST_QUEUE_MSEC;
+        if (!late) {
+            i++;
+            continue;
+        }
+        if (t.sentAtMs != 0)
+            manualTests[i].answered = true; // the trace went out: a reply may still come
+        else
+            manualTests.erase(manualTests.begin() + i);
+        const NodeNum manualHop = router ? static_cast<NextHopRouter *>(router)->manualHopNode(t.dest) : 0;
+        LOG_INFO("Manual route test of 0x%08x: no reply to the traceroute", t.dest);
+        if (onDemandModule)
+            onDemandModule->sendManualRouteResult(t.requester, t.channel, t.dest, manualHop,
+                                                  manualHop ? MANUAL_TEST_NO_REPLY : MANUAL_TEST_NO_ENTRY, 0);
+    }
+}
+
 int32_t TraceRouteModule::serviceBackupTraces()
+{
+    expireManualTests(Time::skipZero(Time::stampMillis()));
+    int32_t wake = serviceBackupQueue();
+    if (!manualTests.empty() && wake > (int32_t)MANUAL_TEST_CHECK_MSEC)
+        wake = MANUAL_TEST_CHECK_MSEC; // look again for a test whose reply is late
+    return wake;
+}
+
+int32_t TraceRouteModule::serviceBackupQueue()
 {
     const uint32_t now = Time::skipZero(Time::stampMillis());
     // fw+ 13722: no periodic round any more (it walked every node the router knew on a big NodeDB). Only what the app queued
@@ -701,7 +791,10 @@ int32_t TraceRouteModule::serviceBackupTraces()
     const NodeNum node = backupQueue.front();
     backupQueue.erase(backupQueue.begin());
     lastBackupSendMs = now;
-    sendTraceRequest(node);
+    if (sendTraceRequest(node))
+        for (auto &t : manualTests)
+            if (t.dest == node && t.sentAtMs == 0)
+                t.sentAtMs = now; // fw+ 13723: the reply (or its absence) now answers the test
     return backupQueue.empty() ? BACKUP_TRACE_IDLE_MSEC : BACKUP_TRACE_SPACING_MSEC;
 }
 

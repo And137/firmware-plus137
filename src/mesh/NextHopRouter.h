@@ -181,6 +181,11 @@ class NextHopRouter : public FloodingRouter
     /// fw+ 13722: `hopNode` is the full number the trace names (0 when unknown); a node we know under that number is
     /// accepted even when it is not a fresh direct neighbor in the NodeDB (the trace went out through it).
     void noteTracedBackup(NodeNum dest, uint8_t hopByte, uint8_t hops, NodeNum hopNode = 0);
+    /// fw+ 13723: the full number of the permanent manual next hop of `dest`, 0 when it has none.
+    NodeNum manualHopNode(NodeNum dest) const;
+    /// fw+ 13723: a manual-route test of `dest` found that `altHop` worked instead of the manual hop (NO_NEXT_HOP_PREFERENCE
+    /// clears it). When the entry is removed within MANUAL_ALT_MAX_AGE_MSEC, that hop becomes the ordinary next hop.
+    void noteManualAlternative(NodeNum dest, uint8_t altHop);
 
     /// fw+: next-hop snapshot: permanent manual entries, then every node with a next hop in the NodeDB. Age and backup
     /// come from the RAM route health when it still matches the hop.
@@ -361,7 +366,13 @@ class NextHopRouter : public FloodingRouter
         NodeNum dest = 0; ///< 0 == empty slot
         uint8_t failures = 0;
         uint32_t restingSinceMsec = 0;
+        uint8_t altHop = NO_NEXT_HOP_PREFERENCE; ///< fw+ 13723: the hop a test found working instead of the manual one
+        uint32_t altAtMsec = 0;
     };
+    constexpr static uint32_t MANUAL_ALT_MAX_AGE_MSEC = 15UL * 60 * 1000;
+    ManualRouteHealth *manualHealthSlot(NodeNum dest);
+    /// fw+ 13723: a permanent entry was removed from the list: the hop a test found working instead becomes the next hop.
+    void promoteAfterManualRemoval(NodeNum dest);
     ManualRouteHealth manualHealth[MANUAL_ROUTES_MAX] = {};
     /// fw+ 13718: the chunks of an upload in progress, and when the last one arrived. Empty (and freed) otherwise.
     std::vector<meshtastic_ModuleConfig_ManualRoutesConfig_Route> manualUpload;
