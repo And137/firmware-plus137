@@ -18,7 +18,8 @@
  * neither relayed nor handled. The first penalty lasts flood_guard_penalty_mins; each repeat doubles it, up to
  * MAX_PENALTY_MS. A node that stays clean for STRIKE_RESET_MS after a penalty starts again from the first one.
  *
- * Favorites, our own node and packets from our phone are never limited. Fixed table, no heap: when it is full a new
+ * Favorites, nodes whose public key is one of our admin keys (13725), our own node and packets from our phone are never
+ * limited. Fixed table, no heap: when it is full a new
  * node replaces the least recently active node that is not penalized.
  */
 class FloodGuard

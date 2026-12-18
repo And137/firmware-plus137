@@ -1,5 +1,6 @@
 // fw+ 1377 flood guard, adapted from duraseb's NodeRateLimiter (see FloodGuard.h).
 #include "FloodGuard.h"
+#include "AdminKeys.h"
 #include "SenderStats.h"
 #include "NodeDB.h"
 #include "configuration.h"
@@ -43,8 +44,13 @@ uint32_t FloodGuard::limitOf(Bucket b)
 
 bool FloodGuard::exempt(NodeNum from)
 {
-    return from == 0 || from == NODENUM_BROADCAST || from == nodeDB->getNodeNum() ||
-           nodeInfoLiteIsFavorite(nodeDB->getMeshNode(from));
+    if (from == 0 || from == NODENUM_BROADCAST || from == nodeDB->getNodeNum() ||
+        nodeInfoLiteIsFavorite(nodeDB->getMeshNode(from)))
+        return true;
+    // fw+ 13725: a node whose public key is one of our admin keys is never limited either, even when nobody marked it as
+    // a favorite. Only a key from NodeDB itself counts (hot or warm tier), not an unverified cached one.
+    meshtastic_NodeInfoLite_public_key_t key = {};
+    return nodeDB->copyPublicKeyAuthoritative(from, key) && key.size == 32 && AdminKeys::isAuthorized(key.bytes);
 }
 
 bool FloodGuard::stillPenalized(const Entry &e, uint32_t now)

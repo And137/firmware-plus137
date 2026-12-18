@@ -6,7 +6,8 @@ configuration are described in [README.md](README.md). Builds up to 40 used the 
 
 ## Build 13725 (2026-12-18), TEST loader
 - ESP32 builds (esp32, esp32-s3) bundle a TEST build of the OTA loader: upstream `esp32-unified-ota` v1.0.1 plus the unreleased upstream PR #14, which advertises a new BLE address on each OTA boot ([And137/esp32-unified-ota-plus137](https://github.com/And137/esp32-unified-ota-plus137), v1.0.1-plus137.1). With the v1.0.1 loader an iPhone cannot do a Bluetooth OTA of an ESP32 (iOS serves the cached table of the main firmware: "The request is not supported"). The loader sits in its own partition: a node gets it only by a USB flash of this build's `.factory.bin`; the normal OTA keeps the old loader. Needs apk-plus137 137.34 or later for Bluetooth OTA with it.
-- The firmware itself is unchanged from 13724.
+- Flood guard: a node whose public key is one of our admin keys is never penalized, like a favorite (nobody has to remember to mark it). Only a key stored in the NodeDB counts, not an unverified cached one.
+- The rest of the firmware is unchanged from 13724.
 ## Build 13724 (2026-12-18)
 - One test mechanism for the manual and the backup next hops: new OnDemand request `REQUEST_BACKUP_ROUTE_TEST` (39, admin key needed; our own phone needs none) with the answer `RESPONSE_BACKUP_ROUTE_TEST` (40). It uses the same list, trace queue, timeouts (90 s for the reply, a late reply is still answered for 10 minutes) and answer as the manual test (37/38): a `RoutingTable` of one entry whose `confidence` says which way the trace went out: 0 through the main hop (the manual one when there is a permanent entry), 1 through another hop (`backup_next_hop_node`, saved as the backup), 2 no reply, 3 no route to the destination. The test works for any destination the node has a route to, so the app no longer sends the traceroutes itself from the phone.
 - Traceroutes of a series are 15 s apart (was 10.5 s).
