@@ -8,6 +8,7 @@ When enabled, the loader is placed in the ota_1 partition by `pio run -t upload`
 merged into firmware.factory.bin, and listed in the mtjson manifest.
 When disabled, the build output is the stock one and any stale copy is removed.
 """
+import hashlib
 import os
 import shutil
 import time
@@ -18,8 +19,8 @@ from SCons.Script import COMMAND_LINE_TARGETS
 Import("env")
 
 OTA_URL_TEMPLATE = (
-    "https://github.com/meshtastic/esp32-unified-ota/releases/latest/download/mt-{mcu}-ota.bin"
-)
+    "https://github.com/And137/esp32-unified-ota-plus137/releases/download/v1.0.1-plus137.1/mt-{mcu}-ota.bin"
+)  # fw+ 13725: TEST loader (upstream v1.0.1 + PR #14, new BLE address per OTA boot, needed for iOS Bluetooth OTA)
 CACHE_MAX_AGE_S = 24 * 3600  # re-check the latest release at most once a day
 
 
@@ -90,7 +91,10 @@ def setup():
     offset, limit = part
 
     url = _option("custom_ota_loader_url", "") or OTA_URL_TEMPLATE.format(mcu=mcu)
-    cache_path = os.path.join(env.subst("$PROJECT_CORE_DIR"), ".cache", "meshtastic-ota", name)
+    # fw+ 13725: the cache is keyed by the URL too, so a loader cached from another source is never reused
+    cache_path = os.path.join(
+        env.subst("$PROJECT_CORE_DIR"), ".cache", "meshtastic-ota", hashlib.sha1(url.encode()).hexdigest()[:8], name
+    )
     if not _fetch(url, cache_path):
         print(f"OTA loader: {name} not bundled")
         return
