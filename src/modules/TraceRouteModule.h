@@ -29,7 +29,7 @@ class TraceRouteModule : public ProtobufModule<meshtastic_RouteDiscovery>,
     void queueBackupTrace(NodeNum node);
     /// fw+ 13723: test the permanent manual next hop of `dest` with a traceroute and answer `requester` (RX_SRC_LOCAL for
     /// our phone) once the reply is back or has timed out (see OnDemandModule::sendManualRouteResult).
-    void queueManualTest(NodeNum dest, NodeNum requester, uint8_t channel);
+    void queueManualTest(NodeNum dest, NodeNum requester, uint8_t channel, bool backup = false);
     void handleTraceRouteResult(const String &result);
     bool shouldDraw();
 #if HAS_SCREEN
@@ -95,18 +95,21 @@ class TraceRouteModule : public ProtobufModule<meshtastic_RouteDiscovery>,
     NodeNum tracingNode = 0;
     bool initialized = false;
     // fw+ 13719: backup next hop refresh
-    constexpr static uint32_t BACKUP_TRACE_SPACING_MSEC = 10500;      // the phone link allows one trace per 10 s
+    constexpr static uint32_t BACKUP_TRACE_SPACING_MSEC = 15000;      // 13724: between two traces of a series
     constexpr static uint32_t BACKUP_TRACE_IDLE_MSEC = 10UL * 60 * 1000; // how often an idle module looks at its setting
     constexpr static size_t BACKUP_TRACE_QUEUE_MAX = 32;
     std::vector<NodeNum> backupQueue;
     uint32_t lastBackupSendMs = 0;
-    // fw+ 13723: manual-route tests waiting for their trace (queuedAtMs) or its reply (sentAtMs != 0)
+    // fw+ 13723: route tests waiting for their trace (queuedAtMs) or its reply (sentAtMs != 0). 13724: one list for both
+    // the test of a manual next hop and the test of a backup next hop (`backup`); they share the trace queue, the timeouts
+    // and the answer.
     struct ManualTest {
         NodeNum dest;
         NodeNum requester;
         uint8_t channel;
         uint32_t queuedAtMs;
         uint32_t sentAtMs;
+        bool backup;   ///< the test of the backup next hop (REQUEST_BACKUP_ROUTE_TEST), not of the manual hop
         bool answered; ///< "no reply" was sent already; a late reply still gets its own answer, which replaces that one
     };
     constexpr static uint32_t MANUAL_TEST_REPLY_MSEC = 90UL * 1000;       // from sending the trace

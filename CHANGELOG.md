@@ -4,6 +4,9 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
+## Build 13724 (2026-12-18)
+- One test mechanism for the manual and the backup next hops: new OnDemand request `REQUEST_BACKUP_ROUTE_TEST` (39, admin key needed; our own phone needs none) with the answer `RESPONSE_BACKUP_ROUTE_TEST` (40). It uses the same list, trace queue, timeouts (90 s for the reply, a late reply is still answered for 10 minutes) and answer as the manual test (37/38): a `RoutingTable` of one entry whose `confidence` says which way the trace went out: 0 through the main hop (the manual one when there is a permanent entry), 1 through another hop (`backup_next_hop_node`, saved as the backup), 2 no reply, 3 no route to the destination. The test works for any destination the node has a route to, so the app no longer sends the traceroutes itself from the phone.
+- Traceroutes of a series are 15 s apart (was 10.5 s).
 ## Build 13723 (2026-12-17)
 - Test of the permanent manual next hops: new OnDemand request `REQUEST_MANUAL_ROUTE_TEST` (37, admin key needed; our own phone needs none) with the answer `RESPONSE_MANUAL_ROUTE_TEST` (38). The node sends a traceroute to the destination and answers when the reply is back, or after 90 s with "no reply". The answer is one RoutingTable entry: the manual hop, the hop the trace went out through, and a result code in `confidence` (0 works, 1 another hop worked, 2 no reply, 3 no permanent entry). A reply that comes late still gets its own answer (the node remembers the test for 10 minutes), which replaces "no reply" in the app.
 - A trace through the manual hop counts as a success of the manual route (its failures are forgotten). When the trace went another way, that hop is remembered for 15 minutes as the one that worked instead.

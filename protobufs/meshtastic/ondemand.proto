@@ -217,6 +217,13 @@ enum OnDemandType {
     // 1 another hop worked, 2 no reply, 3 no permanent entry)
     REQUEST_MANUAL_ROUTE_TEST = 37;
     RESPONSE_MANUAL_ROUTE_TEST = 38;
+    // fw+ 13724: the same test for the backup next hop of any destination we have a route to: a traceroute goes to
+    // OnDemandRequest.target_node and the answer (a RoutingTable of one entry, as for 37/38) says which first hop it went
+    // out through. next_hop_node: our main hop (the manual one when there is a permanent entry), backup_next_hop_node: the
+    // hop the trace went through when that is another one (it is saved as the backup), confidence: 0 the trace went through
+    // the main hop (no other hop shown), 1 through another hop, 2 no reply, 3 no route to the destination. Admin key needed.
+    REQUEST_BACKUP_ROUTE_TEST = 39;
+    RESPONSE_BACKUP_ROUTE_TEST = 40;
     // fw+ 13711: the request needs the requester's key in our admin keys (routing table; from 13713 also routing errors, packet log, Broadcast Assist), not answered
     RESPONSE_NOT_AUTHORIZED = 34;
 }

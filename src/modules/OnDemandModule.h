@@ -20,10 +20,11 @@ class OnDemandModule : private concurrency::OSThread, public ProtobufModule<mesh
         //nodeStatusObserver.observe(&nodeStatus->onNewStatus);
     }
 
-    /// fw+ 13723: the answer to REQUEST_MANUAL_ROUTE_TEST, sent when the trace is back or has timed out.
-    /// `requester` is RX_SRC_LOCAL for our own phone. result: 0 works, 1 another hop worked (altHop), 2 no reply, 3 no entry.
+    /// fw+ 13723: the answer to REQUEST_MANUAL_ROUTE_TEST (13724: and REQUEST_BACKUP_ROUTE_TEST, `backup`), sent when the
+    /// trace is back or has timed out. `requester` is RX_SRC_LOCAL for our own phone. result: 0 the trace went through the
+    /// main (manual) hop, 1 through another hop (altHop), 2 no reply, 3 no entry / no route.
     void sendManualRouteResult(NodeNum requester, uint8_t channel, NodeNum dest, NodeNum manualHop, uint8_t result,
-                               NodeNum altHop);
+                               NodeNum altHop, bool backup = false);
  
   protected:
     /** Called to handle a particular incoming message
