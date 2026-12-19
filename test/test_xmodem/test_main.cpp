@@ -9,14 +9,15 @@
 // validation, NAK/retransmit, CAN cleanup, EOT close, and the getForPhone()/resetForPhone()
 // contract PhoneAPI uses to drain replies. PhoneAPI feeds handlePacket attacker-controllable
 // ToRadio protobufs, and none of this had pinning coverage. These tests assert what the code does
-// today; the two tests marked "documents current behaviour" pin known state-confusion edges so a
-// deliberate fix has to update them consciously.
+// today; the test marked "documents current behaviour" pins a known state-confusion edge so a
+// deliberate fix has to update it consciously. CAN while idle was the other; it now removes nothing.
 #include "TestUtil.h"
 #include "xmodem.h"
 #include <unity.h>
 
 #ifdef FSCom
 
+#include "NodeDB.h"
 #include "SPILock.h"
 #include <algorithm>
 #include <cstdio>
@@ -308,11 +309,11 @@ void test_xmodem_can_mid_receive_removes_the_file(void)
     TEST_ASSERT_FALSE(FSCom.exists(kRxPath));
 }
 
-void test_xmodem_can_after_eot_removes_completed_file(void)
+void test_xmodem_can_while_idle_keeps_the_completed_file(void)
 {
-    // Documents current behaviour: the CAN handler acts on the stale filename from the previous
-    // session even when no transfer is in flight, deleting a file that completed successfully.
-    // A deliberate fix (ignoring CAN while idle) should update this test.
+    // CAN cancels a receive in progress. Idle, the filename left over names a file that completed, or
+    // (before the start-filename check moved ahead of the copy) a name that was refused for leaving the
+    // filesystem root, which a CAN then removed on the host. Removing nothing while idle closes both.
     uint8_t payload[8];
     fillPattern(payload, sizeof(payload), 5);
 
@@ -324,7 +325,34 @@ void test_xmodem_can_after_eot_removes_completed_file(void)
 
     xm->handlePacket(makeControl(meshtastic_XModem_Control_CAN));
     TEST_ASSERT_EQUAL(meshtastic_XModem_Control_ACK, xm->getForPhone().control);
+    TEST_ASSERT_TRUE_MESSAGE(FSCom.exists(kRxPath), "a CAN with nothing in flight must not remove the finished file");
+}
+
+void test_xmodem_can_mid_transmit_keeps_the_source_file(void)
+{
+    // The client cancelling a download must not delete the file it was downloading.
+    uint8_t payload[300];
+    fillPattern(payload, sizeof(payload), 9);
+    startTransmit(payload, sizeof(payload));
+
+    xm->handlePacket(makeControl(meshtastic_XModem_Control_CAN));
+    TEST_ASSERT_EQUAL(meshtastic_XModem_Control_ACK, xm->getForPhone().control);
+    TEST_ASSERT_TRUE(FSCom.exists(kTxPath));
+}
+
+void test_xmodem_managed_refuses_writes_but_not_reads(void)
+{
+    // Managed mode refuses local config changes, and an XModem write could replace /prefs/config.proto outright.
+    config.security.is_managed = true;
+    xm->handlePacket(makeStart(meshtastic_XModem_Control_SOH, kRxPath));
+    TEST_ASSERT_EQUAL(meshtastic_XModem_Control_NAK, xm->getForPhone().control);
+    TEST_ASSERT_FALSE(xm->isBusy());
     TEST_ASSERT_FALSE(FSCom.exists(kRxPath));
+
+    xm->resetForPhone();
+    uint8_t payload[16];
+    fillPattern(payload, sizeof(payload), 3);
+    startTransmit(payload, sizeof(payload)); // asserts the download starts
 }
 
 // --- Transmit path ---
@@ -472,6 +500,7 @@ void setUp(void)
 {
     FSCom.remove(kRxPath);
     FSCom.remove(kTxPath);
+    config.security.is_managed = false;
     xm = new XModemTestShim();
 }
 
@@ -479,6 +508,7 @@ void tearDown(void)
 {
     delete xm; // File member closes any handle still held
     xm = nullptr;
+    config.security.is_managed = false;
     FSCom.remove(kRxPath);
     FSCom.remove(kTxPath);
 }
