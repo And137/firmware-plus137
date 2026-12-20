@@ -4,6 +4,9 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
+## Build 13726 (2026-12-20)
+- Polish characters on the OLED for every variant: `OLED_PL=1` moved from the Heltec V3/V4 and RAK4631 environments into the common `build_flags` of `platformio.ini`.
+
 ## Build 13725 (2026-12-18), TEST loader
 - ESP32 builds (esp32, esp32-s3) bundle a TEST build of the OTA loader: upstream `esp32-unified-ota` v1.0.1 plus the unreleased upstream PR #14, which advertises a new BLE address on each OTA boot ([And137/esp32-unified-ota-plus137](https://github.com/And137/esp32-unified-ota-plus137), v1.0.1-plus137.1). With the v1.0.1 loader an iPhone cannot do a Bluetooth OTA of an ESP32 (iOS serves the cached table of the main firmware: "The request is not supported"). The loader sits in its own partition: a node gets it only by a USB flash of this build's `.factory.bin`; the normal OTA keeps the old loader. Needs apk-plus137 137.34 or later for Bluetooth OTA with it.
 - Flood guard: a node whose public key is one of our admin keys is never penalized, like a favorite (nobody has to remember to mark it). Only a key stored in the NodeDB counts, not an unverified cached one.
