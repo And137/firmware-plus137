@@ -4,6 +4,10 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
+## Build 13727 (2026-12-21)
+- ESP32 OTA loader: both loaders are offered with every release. `firmware-<env>-<version>.factory.bin` carries the stock loader again (upstream `esp32-unified-ota` v1.0.1, as in 13724 and earlier); `firmware-<env>-<version>.newloader.factory.bin` carries the new, untested loader (new BLE address per OTA boot, for Bluetooth OTA from an iPhone). The two images differ only in the ota_1 partition. Updates from the app (`.bin`) never change the loader. Builds 13725 and 13726 shipped only the new loader.
+- The rest of the firmware is unchanged from 13726.
+
 ## Build 13726 (2026-12-20)
 - Polish characters on the OLED for every variant: `OLED_PL=1` moved from the Heltec V3/V4 and RAK4631 environments into the common `build_flags` of `platformio.ini`.
 

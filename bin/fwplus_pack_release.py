@@ -1,6 +1,6 @@
 """Pack FW+ release files from .pio/build into one folder.
 
-Usage: python bin/fwplus_pack_release.py <build dir, e.g. .pio/build> <out dir> <fw+ version, e.g. 1373>
+Usage: python bin/fwplus_pack_release.py <build dir, e.g. .pio/build> <out dir> <fw+ version, e.g. 1373> [<loaders dir>]
 Used by .github/workflows/fwplus_release.yml and for local releases. The base version (2.8.3) comes from
 version.properties.
 
@@ -10,6 +10,10 @@ version.properties.
 - ESP32 (Hydra, classic boards, ESP32-S3): .factory.bin (full image with the MeshtasticOTA loader in ota_1, for esptool
   at 0x0) and .bin (app image, for OTA). Checks that only 0xFF lies between the app and ota_1. The ota_1 offset comes
   from the env's partition table (Hydra 0x260000, 8 MB boards 0x340000, 16 MB 0x650000).
+- With a loaders dir (stock/ and new/, each holding mt-esp32-ota.bin and mt-esp32s3-ota.bin) every ESP32 board also gets
+  .newloader.factory.bin: the same image with the new OTA loader (new BLE address per OTA boot, for iPhone Bluetooth OTA)
+  instead of the stock one. .factory.bin keeps the stock loader. The stock loader in the loaders dir must be the one
+  already in the image; the new loader must fit its ota_1 partition.
 - nRF52: .uf2 (USB drag and drop) and -ota.zip (Bluetooth DFU). RP2040: .uf2.
 - Native Linux (meshtasticd, from 1375): build/native-<arch>/meshtasticd is packed with the sample config, config.d,
   the systemd unit and the udev rules into meshtasticd-<version>-linux-<arch>.tar.gz.
@@ -19,6 +23,7 @@ Add a board: put its env and suffix in SUF and the env in the matching list belo
 import configparser, glob, hashlib, io, os, re, sys, tarfile
 
 build, out, B = sys.argv[1], sys.argv[2], sys.argv[3]
+LOADERS = sys.argv[4] if len(sys.argv) > 4 else None
 _props = configparser.ConfigParser()
 _props.read(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "version.properties"))
 BASE = "{major}.{minor}.{build}".format(**{k: v.strip() for k, v in _props["VERSION"].items()})
@@ -68,12 +73,30 @@ def check_version(env, path):
     return want
 
 
-def ota1_offset(env):
+def ota1_partition(env):
+    """(offset, size) of the ota_1 partition from the env's partition table."""
     for line in open(os.path.join(ROOT, PARTITIONS[env])):
         cols = [c.strip() for c in line.split("#")[0].split(",")]
-        if len(cols) >= 4 and cols[1] == "app" and cols[2] == "ota_1":
-            return int(cols[3], 0)
+        if len(cols) >= 5 and cols[1] == "app" and cols[2] == "ota_1":
+            return int(cols[3], 0), int(cols[4], 0)
     raise AssertionError(env + ": no ota_1 partition in " + PARTITIONS[env])
+
+
+def ota1_offset(env):
+    return ota1_partition(env)[0]
+
+
+def new_loader_image(env, fac):
+    """The factory image with the new OTA loader in ota_1 instead of the stock one (checked byte for byte)."""
+    mcu = "esp32s3" if env in ESP32S3 else "esp32"
+    stock = open(os.path.join(LOADERS, "stock", f"mt-{mcu}-ota.bin"), "rb").read()
+    new = open(os.path.join(LOADERS, "new", f"mt-{mcu}-ota.bin"), "rb").read()
+    off, size = ota1_partition(env)
+    assert fac[off:off + len(stock)] == stock, f"{env}: the image does not hold the stock loader at {off:#x}"
+    tail = fac[off + len(stock):]
+    assert tail == b"\xff" * len(tail), f"{env}: unexpected data after the stock loader"
+    assert len(new) <= size, f"{env}: the new loader ({len(new)} bytes) does not fit ota_1 ({size} bytes)"
+    return fac[:off] + new
 
 
 def copy(src, dst):
@@ -90,6 +113,8 @@ for env in HYDRA + ESP32 + ESP32S3:
     assert gap == b"\xff" * len(gap), env + ": non-0xFF data between app end and ota_1"
     assert fac[ota1:ota1 + 4] != b"\xff\xff\xff\xff", f"{env}: no OTA loader at {ota1:#x}"
     open(os.path.join(out, f"firmware-{env}-{BASE}.{B}.factory.bin"), "wb").write(fac)   # esptool, 0x0
+    if LOADERS:
+        open(os.path.join(out, f"firmware-{env}-{BASE}.{B}.newloader.factory.bin"), "wb").write(new_loader_image(env, fac))
     copy(app, f"firmware-{env}-{BASE}.{B}.bin")   # OTA: the app image, under the name the app downloads
     print(env, v, "ok")
 

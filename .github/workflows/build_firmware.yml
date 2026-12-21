@@ -45,7 +45,7 @@ jobs:
         env:
           PIO_PLATFORM: ${{ inputs.platform }}
           PIO_ENV: ${{ inputs.pio_env }}
-          OTA_URL: https://github.com/And137/esp32-unified-ota-plus137/releases/download/v1.0.1-plus137.1/mt-${{ inputs.platform }}-ota.bin
+          OTA_URL: https://github.com/meshtastic/esp32-unified-ota/releases/latest/download/mt-${{ inputs.platform }}-ota.bin
         working-directory: release
         run: |
           curl -L -o "mt-$PIO_PLATFORM-ota.bin" $OTA_URL
