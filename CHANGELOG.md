@@ -6,7 +6,7 @@ configuration are described in [README.md](README.md). Builds up to 40 used the 
 
 ## Build 13727 (2026-12-21)
 - Bluetooth and light sleep code back to 13724 exactly: on a T-Beam with 13726 the node stopped advertising a short while after the phone disconnected and stayed invisible until a reboot, while a second T-Beam with the same settings on 13724 worked. The 13725 changes (no nap while a phone is pairing, a minute awake after a link, the advertising restart retried) are removed until the cause is known.
-- ESP32 `.factory.bin` carries the stock OTA loader again (upstream `esp32-unified-ota` v1.0.1, as in 13724). 13725 and 13726 carried the new, untested loader. `bin/fwplus_pack_release.py` can build a second image with the new loader (`.newloader.factory.bin`, optional loaders dir), not used in this release.
+- ESP32 OTA loader to choose: `firmware-<env>-<version>.factory.bin` carries the stock loader again (upstream `esp32-unified-ota` v1.0.1, as in 13724); `firmware-<env>-<version>.newloader.factory.bin` carries the new, untested loader (new BLE address per OTA boot, for Bluetooth OTA from an iPhone). The two images differ only in ota_1. Updates from the app (`.bin`) never change the loader. 13725 and 13726 carried only the new loader.
 - Kept from 13725/13726: Polish OLED characters for every variant, the flood guard exception for admin-key nodes.
 
 ## Build 13726 (2026-12-20)
