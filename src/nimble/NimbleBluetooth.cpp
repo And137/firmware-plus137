@@ -127,20 +127,6 @@ static std::atomic<uint16_t> nimbleBluetoothConnHandle{BLE_HS_CONN_HANDLE_NONE};
 // callback while the host is mid-reset crashes (LoadProhibited), so the main task does it instead.
 static std::atomic<bool> pendingStartAdvertising{false};
 
-// fw+ 13725: a link exists from onConnect on, but nimbleBluetoothConnHandle is set only when the encryption is done. The pairing of an
-// iPhone can take many seconds, and the node must not nap (light sleep) in that time: the link would die with the nap.
-static std::atomic<bool> linkInProgress{false};
-static std::atomic<uint32_t> lastLinkActivityMs{0}; // 0 = never
-static constexpr uint32_t LINK_GRACE_MS = 60 * 1000; // stay awake this long after the last connect / pairing / disconnect
-static constexpr uint8_t ADV_RETRY_MAX = 30;         // nominally 2 s apart
-static std::atomic<uint8_t> advRetries{0};
-
-static void noteLinkActivity()
-{
-    const uint32_t now = millis();
-    lastLinkActivityMs = now ? now : 1;
-}
-
 // Set by deinit() before it disconnects. Makes onRead bail immediately instead of arming the
 // up-to-20s wait, so a read arriving mid-teardown can't pin the NimBLE task and stall the disconnect.
 static std::atomic<bool> bleDraining{false};
@@ -253,7 +239,6 @@ class BluetoothPhoneAPI : public PhoneAPI, public concurrency::OSThread
   protected:
     virtual int32_t runOnce() override
     {
-        bool retryAdvertising = false;
         // Service a deferred advertising restart from onDisconnect, gated on ble_hs_synced() so we
         // never re-enter the GAP API while the host is still mid-reset.
         if (pendingStartAdvertising) {
@@ -262,14 +247,7 @@ class BluetoothPhoneAPI : public PhoneAPI, public concurrency::OSThread
             } else if (ble_hs_synced()) {
                 pendingStartAdvertising = false;
                 if (nimbleBluetooth) {
-                    // fw+ 13725: a refused start (rc=6, out of memory right after a link died) is tried again, otherwise the node
-                    // stays invisible until a reboot
-                    if (!nimbleBluetooth->startAdvertising() && advRetries++ < ADV_RETRY_MAX) {
-                        pendingStartAdvertising = true;
-                        retryAdvertising = true;
-                    } else {
-                        advRetries = 0;
-                    }
+                    nimbleBluetooth->startAdvertising();
                 }
             } else {
                 return 200; // host still re-syncing after a reset; retry shortly
@@ -303,7 +281,7 @@ class BluetoothPhoneAPI : public PhoneAPI, public concurrency::OSThread
         // the run is triggered via NimbleBluetoothToRadioCallback and NimbleBluetoothFromRadioCallback
         // hydra: onDisconnect may have set pendingStartAdvertising (and setIntervalFromNow(0)) while this
         // run was in progress; returning INT32_MAX would overwrite that and leave BLE never advertising.
-        return pendingStartAdvertising ? (retryAdvertising ? 2000 : 0) : INT32_MAX;
+        return pendingStartAdvertising ? 0 : INT32_MAX;
     }
 
     virtual void onConfigStart() override
@@ -749,7 +727,6 @@ class NimbleBluetoothSecurityCallback : public BLESecurityCallbacks
         clearPairingDisplay();
 
         nimbleBluetoothConnHandle = desc->conn_handle;
-        noteLinkActivity();
     }
 };
 
@@ -794,8 +771,6 @@ class NimbleBluetoothServerCallback : public BLEServerCallbacks
     {
         BLEAddress peer_addr(desc->peer_id_addr);
         LOG_INFO("BLE incoming connection %s", peer_addr.toString().c_str());
-        linkInProgress = true; // fw+ 13725: no light sleep while this link is being set up
-        noteLinkActivity();
 
         const uint16_t connHandle = desc->conn_handle;
 
@@ -819,8 +794,6 @@ class NimbleBluetoothServerCallback : public BLEServerCallbacks
     void onDisconnect(BLEServer *pServer, struct ble_gap_conn_desc *desc)
     {
         LOG_INFO("BLE disconnected");
-        linkInProgress = false;
-        noteLinkActivity(); // the phone usually reconnects within seconds: stay reachable
         if (ble->isDeInit)
             return;
 
@@ -840,7 +813,7 @@ class NimbleBluetoothServerCallback : public BLEServerCallbacks
     }
 };
 
-bool NimbleBluetooth::startAdvertising()
+void NimbleBluetooth::startAdvertising()
 {
     BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
     pAdvertising->stop();
@@ -859,10 +832,9 @@ bool NimbleBluetooth::startAdvertising()
 
     if (!pAdvertising->start(0)) {
         LOG_ERROR("BLE advertising start failed");
-        return false;
+    } else {
+        LOG_DEBUG("BLE Advertising started");
     }
-    LOG_DEBUG("BLE Advertising started");
-    return true;
 }
 
 void NimbleBluetooth::shutdown()
@@ -928,14 +900,6 @@ bool NimbleBluetooth::isActive()
 bool NimbleBluetooth::isConnected()
 {
     return nimbleBluetoothConnHandle.load() != BLE_HS_CONN_HANDLE_NONE;
-}
-
-bool NimbleBluetooth::isLinkActive()
-{
-    if (isConnected() || linkInProgress.load())
-        return true;
-    const uint32_t last = lastLinkActivityMs.load();
-    return last != 0 && (uint32_t)(millis() - last) < LINK_GRACE_MS;
 }
 
 int NimbleBluetooth::getRssi()

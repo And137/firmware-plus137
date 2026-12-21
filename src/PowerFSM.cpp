@@ -138,8 +138,7 @@ static uint32_t secsSlept;
 static bool bluetoothClientConnected()
 {
 #if defined(ARCH_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S2) && !MESHTASTIC_EXCLUDE_BLUETOOTH
-    // fw+ 13725: also while the link is being set up (pairing) and for a minute after the last connect or disconnect
-    return nimbleBluetooth && nimbleBluetooth->isActive() && nimbleBluetooth->isLinkActive();
+    return nimbleBluetooth && nimbleBluetooth->isActive() && nimbleBluetooth->isConnected();
 #else
     return false;
 #endif

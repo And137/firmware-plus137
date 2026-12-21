@@ -165,18 +165,8 @@ jobs:
         with:
           path: build
 
-      # Both ESP32 OTA loaders: the stock one (what the build puts into .factory.bin) and the new one (upstream PR #14,
-      # a new BLE address per OTA boot) for .newloader.factory.bin. The pack script checks that the stock file matches.
-      - name: Download the OTA loaders
-        run: |
-          for mcu in esp32 esp32s3; do
-            mkdir -p loaders/stock loaders/new
-            curl -fL -o "loaders/stock/mt-$mcu-ota.bin" "https://github.com/meshtastic/esp32-unified-ota/releases/latest/download/mt-$mcu-ota.bin"
-            curl -fL -o "loaders/new/mt-$mcu-ota.bin" "https://github.com/And137/esp32-unified-ota-plus137/releases/download/v1.0.1-plus137.1/mt-$mcu-ota.bin"
-          done
-
       - name: Pack the release files
-        run: python3 bin/fwplus_pack_release.py build release "${{ needs.check-version.outputs.fwplus }}" loaders
+        run: python3 bin/fwplus_pack_release.py build release "${{ needs.check-version.outputs.fwplus }}"
 
       - name: Create the draft release
         env:
