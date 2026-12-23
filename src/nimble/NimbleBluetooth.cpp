@@ -127,6 +127,21 @@ static std::atomic<uint16_t> nimbleBluetoothConnHandle{BLE_HS_CONN_HANDLE_NONE};
 // callback while the host is mid-reset crashes (LoadProhibited), so the main task does it instead.
 static std::atomic<bool> pendingStartAdvertising{false};
 
+#if FWPLUS_BLE_LINK_GRACE
+// fw+ hydra_blegrace (link grace from 13725, without its advertising retry): a link exists from onConnect on, but
+// nimbleBluetoothConnHandle is set only when the encryption is done. The pairing of an iPhone can take many seconds,
+// and the node must not nap (light sleep) in that time: the link would die with the nap.
+static std::atomic<bool> linkInProgress{false};
+static std::atomic<uint32_t> lastLinkActivityMs{0};   // 0 = never
+static constexpr uint32_t LINK_GRACE_MS = 60 * 1000; // stay awake this long after the last connect / pairing / disconnect
+
+static void noteLinkActivity()
+{
+    const uint32_t now = millis();
+    lastLinkActivityMs = now ? now : 1;
+}
+#endif
+
 // Set by deinit() before it disconnects. Makes onRead bail immediately instead of arming the
 // up-to-20s wait, so a read arriving mid-teardown can't pin the NimBLE task and stall the disconnect.
 static std::atomic<bool> bleDraining{false};
@@ -727,6 +742,9 @@ class NimbleBluetoothSecurityCallback : public BLESecurityCallbacks
         clearPairingDisplay();
 
         nimbleBluetoothConnHandle = desc->conn_handle;
+#if FWPLUS_BLE_LINK_GRACE
+        noteLinkActivity();
+#endif
     }
 };
 
@@ -771,6 +789,10 @@ class NimbleBluetoothServerCallback : public BLEServerCallbacks
     {
         BLEAddress peer_addr(desc->peer_id_addr);
         LOG_INFO("BLE incoming connection %s", peer_addr.toString().c_str());
+#if FWPLUS_BLE_LINK_GRACE
+        linkInProgress = true; // no light sleep while this link is being set up
+        noteLinkActivity();
+#endif
 
         const uint16_t connHandle = desc->conn_handle;
 
@@ -794,6 +816,10 @@ class NimbleBluetoothServerCallback : public BLEServerCallbacks
     void onDisconnect(BLEServer *pServer, struct ble_gap_conn_desc *desc)
     {
         LOG_INFO("BLE disconnected");
+#if FWPLUS_BLE_LINK_GRACE
+        linkInProgress = false;
+        noteLinkActivity(); // the phone usually reconnects within seconds: stay reachable
+#endif
         if (ble->isDeInit)
             return;
 
@@ -901,6 +927,16 @@ bool NimbleBluetooth::isConnected()
 {
     return nimbleBluetoothConnHandle.load() != BLE_HS_CONN_HANDLE_NONE;
 }
+
+#if FWPLUS_BLE_LINK_GRACE
+bool NimbleBluetooth::isLinkActive()
+{
+    if (isConnected() || linkInProgress.load())
+        return true;
+    const uint32_t last = lastLinkActivityMs.load();
+    return last != 0 && (uint32_t)(millis() - last) < LINK_GRACE_MS;
+}
+#endif
 
 int NimbleBluetooth::getRssi()
 {

@@ -14,6 +14,7 @@ Fork of the Meshtastic firmware `develop` branch with the FW+ additions, for Mes
 | Environment | Board | Suffix in 1371 | Suffix from 1372 |
 | ----------- | ----- | -------------- | ---------------- |
 | `hydra` | Meshtastic DIY v1 Hydra, ESP32 without PSRAM, standard E22 (hardware model `HYDRA`) | none | `Hy` |
+| `hydra_blegrace` | Same board as `hydra`, plus the Bluetooth link grace (no nap while a phone pairs, a minute awake after a link; from 13728) | - | `HyG` |
 | `hydra_psram` | Hydra on an ESP32-WROVER with PSRAM, standard E22 (up to 1000 nodes) | `R` | `HyR` |
 | `hydraE22P` | Hydra, ESP32 without PSRAM, E22P module | `P` | `HyP` |
 | `hydraE22P_psram` | Freenove ESP32-WROVER with PSRAM, E22P module (up to 1000 nodes) | `PR` | `HyPR` |
@@ -123,7 +124,7 @@ Values marked `USERPREFS_*` are applied on the first boot after a clean flash or
 | Option | Default | Effect |
 | ------ | ------- | ------ |
 | `ota_loader` | `yes` | Adds the Meshtastic OTA loader (`mt-esp32-ota.bin`, partition `ota_1`) to `factory.bin` and to upload. |
-| `USERPREFS_CONFIG_DEVICE_ROLE` + `USERPREFS_ALLOW_ROUTER_ROLES` | `ROUTER_LATE` | Initial role; router roles are allowed. |
+| `USERPREFS_CONFIG_DEVICE_ROLE` + `USERPREFS_ALLOW_ROUTER_ROLES` | off (from 13728; was `ROUTER_LATE`) | Initial role; without them the stock default (CLIENT) applies. A router role naps a minute after the phone leaves. |
 | `HYDRA_NO_USER_BUTTON` | on | No user button on GPIO39; comment out on boards that have one (with a pull-up). |
 | `USERPREFS_LORACONFIG_TX_POWER` | `2` | Initial LoRa power on the SX1262 chip, dBm. The E22P amplifier adds gain; measure and tune. |
 | `HYDRA_NODEDB_ATOMIC_SAVE` | `1` | Write `nodes.proto` via temp file + rename; a crash during the write keeps the old database. |

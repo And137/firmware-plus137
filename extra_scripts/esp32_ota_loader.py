@@ -19,8 +19,8 @@ from SCons.Script import COMMAND_LINE_TARGETS
 Import("env")
 
 OTA_URL_TEMPLATE = (
-    "https://github.com/meshtastic/esp32-unified-ota/releases/latest/download/mt-{mcu}-ota.bin"
-)  # fw+: the stock loader again (the PR #14 fork with a new BLE address per OTA boot is not tested yet)
+    "https://github.com/And137/esp32-unified-ota-plus137/releases/download/v1.0.1-plus137.1/mt-{mcu}-ota.bin"
+)  # fw+ 13728: the fork of upstream PR #14 (a new BLE address per OTA boot), tested on ESP32 and ESP32-S3
 CACHE_MAX_AGE_S = 24 * 3600  # re-check the latest release at most once a day
 
 

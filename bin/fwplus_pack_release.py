@@ -1,6 +1,6 @@
 """Pack FW+ release files from .pio/build into one folder.
 
-Usage: python bin/fwplus_pack_release.py <build dir, e.g. .pio/build> <out dir> <fw+ version, e.g. 1373> [<loaders dir>]
+Usage: python bin/fwplus_pack_release.py <build dir, e.g. .pio/build> <out dir> <fw+ version, e.g. 1373> [<loader dir>]
 Used by .github/workflows/fwplus_release.yml and for local releases. The base version (2.8.3) comes from
 version.properties.
 
@@ -10,10 +10,9 @@ version.properties.
 - ESP32 (Hydra, classic boards, ESP32-S3): .factory.bin (full image with the MeshtasticOTA loader in ota_1, for esptool
   at 0x0) and .bin (app image, for OTA). Checks that only 0xFF lies between the app and ota_1. The ota_1 offset comes
   from the env's partition table (Hydra 0x260000, 8 MB boards 0x340000, 16 MB 0x650000).
-- With a loaders dir (stock/ and new/, each holding mt-esp32-ota.bin and mt-esp32s3-ota.bin) every ESP32 board also gets
-  .newloader.factory.bin: the same image with the new OTA loader (new BLE address per OTA boot, for iPhone Bluetooth OTA)
-  instead of the stock one. .factory.bin keeps the stock loader. The stock loader in the loaders dir must be the one
-  already in the image; the new loader must fit its ota_1 partition.
+- With a loader dir (holding mt-esp32-ota.bin and mt-esp32s3-ota.bin) every ESP32 .factory.bin must hold exactly that
+  loader in ota_1, followed by 0xFF only. From 13728 only the new loader ships (fork of upstream PR #14, a new BLE
+  address per OTA boot); 13727 also had .newloader.factory.bin next to a stock-loader .factory.bin.
 - nRF52: .uf2 (USB drag and drop) and -ota.zip (Bluetooth DFU). RP2040: .uf2.
 - Native Linux (meshtasticd, from 1375): build/native-<arch>/meshtasticd is packed with the sample config, config.d,
   the systemd unit and the udev rules into meshtasticd-<version>-linux-<arch>.tar.gz.
@@ -28,6 +27,7 @@ _props = configparser.ConfigParser()
 _props.read(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "version.properties"))
 BASE = "{major}.{minor}.{build}".format(**{k: v.strip() for k, v in _props["VERSION"].items()})
 SUF = {"hydra": "Hy", "hydra_psram": "HyR", "hydraE22P": "HyP", "hydraE22P_psram": "HyPR",
+       "hydra_blegrace": "HyG",
        "seeed-xiao-s3": "Xs", "heltec-wsl-v3": "HeW", "heltec-v3": "He3", "heltec-v4": "He4",
        "nrf52_promicro_diy_tcxo": "nF", "nrf52_promicro_diy_bmnode": "nB", "seeed_xiao_nrf52840_kit": "Xn", "rak4631": "Rak",
        "tbeam": "Tb", "tbeam_psram": "TbR", "tlora-v2-1-1_6": "TL16", "tbeam-s3-core": "TbS3", "heltec-wireless-paper": "HeWP",
@@ -36,7 +36,7 @@ SUF = {"hydra": "Hy", "hydra_psram": "HyR", "hydraE22P": "HyP", "hydraE22P_psram
        "heltec-mesh-pocket-10000-inkhud": "MP10", "rp2040-lora": "R24", "picow": "PiW", "native": "Lx",
        "rak_killer_v2": "RK2", "nrf52_promicro_diy_tcxo_bleudp": "BnF", "rak4631_bleudp": "BRak",
        "seeed_xiao_nrf52840_kit_bleudp": "BXn", "rak_killer_v2_bleudp": "BRK2"}
-HYDRA = ["hydra", "hydra_psram", "hydraE22P", "hydraE22P_psram"]
+HYDRA = ["hydra", "hydra_psram", "hydraE22P", "hydraE22P_psram", "hydra_blegrace"]   # hydra_blegrace from 13728
 ESP32 = ["tbeam", "tbeam_psram", "tlora-v2-1-1_6"]   # classic ESP32 boards other than Hydra, with the OTA loader from 1375
 ESP32S3 = ["seeed-xiao-s3", "heltec-wsl-v3", "heltec-v3", "heltec-v4",
            "tbeam-s3-core", "heltec-wireless-paper", "station-g2", "t-deck"]
@@ -86,17 +86,14 @@ def ota1_offset(env):
     return ota1_partition(env)[0]
 
 
-def new_loader_image(env, fac):
-    """The factory image with the new OTA loader in ota_1 instead of the stock one (checked byte for byte)."""
+def check_loader(env, fac):
+    """The factory image holds exactly the loader from the loader dir in ota_1 (checked byte for byte)."""
     mcu = "esp32s3" if env in ESP32S3 else "esp32"
-    stock = open(os.path.join(LOADERS, "stock", f"mt-{mcu}-ota.bin"), "rb").read()
-    new = open(os.path.join(LOADERS, "new", f"mt-{mcu}-ota.bin"), "rb").read()
-    off, size = ota1_partition(env)
-    assert fac[off:off + len(stock)] == stock, f"{env}: the image does not hold the stock loader at {off:#x}"
-    tail = fac[off + len(stock):]
-    assert tail == b"\xff" * len(tail), f"{env}: unexpected data after the stock loader"
-    assert len(new) <= size, f"{env}: the new loader ({len(new)} bytes) does not fit ota_1 ({size} bytes)"
-    return fac[:off] + new
+    loader = open(os.path.join(LOADERS, f"mt-{mcu}-ota.bin"), "rb").read()
+    off = ota1_offset(env)
+    assert fac[off:off + len(loader)] == loader, f"{env}: the image does not hold the expected OTA loader at {off:#x}"
+    tail = fac[off + len(loader):]
+    assert tail == b"\xff" * len(tail), f"{env}: unexpected data after the OTA loader"
 
 
 def copy(src, dst):
@@ -112,9 +109,9 @@ for env in HYDRA + ESP32 + ESP32S3:
     gap = fac[end:ota1]
     assert gap == b"\xff" * len(gap), env + ": non-0xFF data between app end and ota_1"
     assert fac[ota1:ota1 + 4] != b"\xff\xff\xff\xff", f"{env}: no OTA loader at {ota1:#x}"
-    open(os.path.join(out, f"firmware-{env}-{BASE}.{B}.factory.bin"), "wb").write(fac)   # esptool, 0x0
     if LOADERS:
-        open(os.path.join(out, f"firmware-{env}-{BASE}.{B}.newloader.factory.bin"), "wb").write(new_loader_image(env, fac))
+        check_loader(env, fac)
+    open(os.path.join(out, f"firmware-{env}-{BASE}.{B}.factory.bin"), "wb").write(fac)   # esptool, 0x0
     copy(app, f"firmware-{env}-{BASE}.{B}.bin")   # OTA: the app image, under the name the app downloads
     print(env, v, "ok")
 

@@ -61,7 +61,7 @@ jobs:
       fail-fast: false
       matrix:
         # Keep in sync with HYDRA / ESP32 / ESP32S3 / NRF52 / RP2040 in bin/fwplus_pack_release.py.
-        env: ${{ fromJSON(inputs.envs || '["hydra", "hydra_psram", "hydraE22P", "hydraE22P_psram", "tbeam", "tbeam_psram", "tlora-v2-1-1_6", "seeed-xiao-s3", "heltec-wsl-v3", "heltec-v3", "heltec-v4", "tbeam-s3-core", "heltec-wireless-paper", "station-g2", "t-deck", "nrf52_promicro_diy_tcxo", "nrf52_promicro_diy_bmnode", "seeed_xiao_nrf52840_kit", "rak4631", "t-echo", "heltec-mesh-node-t114", "heltec-mesh-node-t096", "tracker-t1000-e", "heltec-mesh-pocket-5000-inkhud", "heltec-mesh-pocket-10000-inkhud", "rak_killer_v2", "nrf52_promicro_diy_tcxo_bleudp", "rak4631_bleudp", "seeed_xiao_nrf52840_kit_bleudp", "rak_killer_v2_bleudp", "rp2040-lora", "picow"]') }}
+        env: ${{ fromJSON(inputs.envs || '["hydra", "hydra_psram", "hydraE22P", "hydraE22P_psram", "hydra_blegrace", "tbeam", "tbeam_psram", "tlora-v2-1-1_6", "seeed-xiao-s3", "heltec-wsl-v3", "heltec-v3", "heltec-v4", "tbeam-s3-core", "heltec-wireless-paper", "station-g2", "t-deck", "nrf52_promicro_diy_tcxo", "nrf52_promicro_diy_bmnode", "seeed_xiao_nrf52840_kit", "rak4631", "t-echo", "heltec-mesh-node-t114", "heltec-mesh-node-t096", "tracker-t1000-e", "heltec-mesh-pocket-5000-inkhud", "heltec-mesh-pocket-10000-inkhud", "rak_killer_v2", "nrf52_promicro_diy_tcxo_bleudp", "rak4631_bleudp", "seeed_xiao_nrf52840_kit_bleudp", "rak_killer_v2_bleudp", "rp2040-lora", "picow"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -165,14 +165,13 @@ jobs:
         with:
           path: build
 
-      # Both ESP32 OTA loaders: the stock one (what the build puts into .factory.bin) and the new one (upstream PR #14,
-      # a new BLE address per OTA boot) for .newloader.factory.bin. The pack script checks that the stock file matches.
-      - name: Download the OTA loaders
+      # The ESP32 OTA loader the build puts into .factory.bin (from 13728 only the new one: upstream PR #14 fork, a new
+      # BLE address per OTA boot). The pack script checks that every factory image holds exactly this file.
+      - name: Download the OTA loader
         run: |
+          mkdir -p loaders
           for mcu in esp32 esp32s3; do
-            mkdir -p loaders/stock loaders/new
-            curl -fL -o "loaders/stock/mt-$mcu-ota.bin" "https://github.com/meshtastic/esp32-unified-ota/releases/latest/download/mt-$mcu-ota.bin"
-            curl -fL -o "loaders/new/mt-$mcu-ota.bin" "https://github.com/And137/esp32-unified-ota-plus137/releases/download/v1.0.1-plus137.1/mt-$mcu-ota.bin"
+            curl -fL -o "loaders/mt-$mcu-ota.bin" "https://github.com/And137/esp32-unified-ota-plus137/releases/download/v1.0.1-plus137.1/mt-$mcu-ota.bin"
           done
 
       - name: Pack the release files
