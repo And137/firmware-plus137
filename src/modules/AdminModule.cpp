@@ -2185,11 +2185,15 @@ void AdminModule::noteOutgoingAdminRequest(const meshtastic_MeshPacket &p)
     slot->sentAtMs = millis();
     slot->expectedResponse = responseVariant;
     if (admin.which_payload_variant == meshtastic_AdminMessage_get_config_request_tag)
-        slot->configType = (uint8_t)admin.get_config_request;
-    else if (admin.which_payload_variant == meshtastic_AdminMessage_get_module_config_request_tag)
-        slot->configType = (uint8_t)admin.get_module_config_request;
-    else
-        slot->configType = 0;
+        slot->configTag = (pb_size_t)(admin.get_config_request + 1);
+    else if (admin.which_payload_variant == meshtastic_AdminMessage_get_module_config_request_tag) {
+        // FW+: manual routes (type 137, pages from MANUAL_ROUTES_PAGE_BASE) answer with tag 137, not type + 1
+        const uint32_t type = (uint32_t)admin.get_module_config_request;
+        const bool manualRoutes = type == meshtastic_AdminMessage_ModuleConfigType_MANUAL_ROUTES_CONFIG ||
+                                  type >= NextHopRouter::MANUAL_ROUTES_PAGE_BASE;
+        slot->configTag = manualRoutes ? (pb_size_t)meshtastic_ModuleConfig_manual_routes_tag : (pb_size_t)(type + 1);
+    } else
+        slot->configTag = 0;
     slot->keyValid = keyValid;
     slot->channel = channel;
     if (keyValid)
@@ -2199,7 +2203,8 @@ void AdminModule::noteOutgoingAdminRequest(const meshtastic_MeshPacket &p)
     LOG_DEBUG("Admin request sent to 0x%08x, expect response", p.to);
 }
 
-// responseIsSolicited() pairs a requested ConfigType / ModuleConfigType with its response payload tag as type + 1.
+// responseIsSolicited() pairs a requested ConfigType / ModuleConfigType with its response payload tag as type + 1
+// (FW+: except manual routes, see noteOutgoingAdminRequest).
 static_assert(meshtastic_Config_device_tag == meshtastic_AdminMessage_ConfigType_DEVICE_CONFIG + 1 &&
                   meshtastic_Config_device_ui_tag == meshtastic_AdminMessage_ConfigType_DEVICEUI_CONFIG + 1 &&
                   _meshtastic_AdminMessage_ConfigType_MAX + 1 == meshtastic_Config_device_ui_tag,
@@ -2207,7 +2212,13 @@ static_assert(meshtastic_Config_device_tag == meshtastic_AdminMessage_ConfigType
 static_assert(meshtastic_ModuleConfig_mqtt_tag == meshtastic_AdminMessage_ModuleConfigType_MQTT_CONFIG + 1 &&
                   meshtastic_ModuleConfig_remote_hardware_tag ==
                       meshtastic_AdminMessage_ModuleConfigType_REMOTEHARDWARE_CONFIG + 1 &&
-                  _meshtastic_AdminMessage_ModuleConfigType_MAX + 1 == meshtastic_ModuleConfig_mesh_beacon_tag,
+                  meshtastic_ModuleConfig_mesh_beacon_tag == meshtastic_AdminMessage_ModuleConfigType_MESHBEACON_CONFIG + 1 &&
+                  meshtastic_ModuleConfig_node_mod_tag == meshtastic_AdminMessage_ModuleConfigType_NODEMOD_CONFIG + 1 &&
+                  meshtastic_ModuleConfig_node_mod_admin_tag ==
+                      meshtastic_AdminMessage_ModuleConfigType_NODEMOD_ADMIN_CONFIG + 1 &&
+                  meshtastic_ModuleConfig_broadcast_assist_tag ==
+                      meshtastic_AdminMessage_ModuleConfigType_BROADCAST_ASSIST_CONFIG + 1 &&
+                  _meshtastic_AdminMessage_ModuleConfigType_MAX == meshtastic_AdminMessage_ModuleConfigType_MANUAL_ROUTES_CONFIG,
               "ModuleConfig payload tags are no longer ModuleConfigType + 1");
 
 // Slots with the same hash, mode and key decode the same frames, and perhapsDecode reports the lowest of them.
@@ -2248,7 +2259,7 @@ bool AdminModule::responseIsSolicited(const meshtastic_MeshPacket &mp, pb_size_t
         // rewrites the pin table, and the client takes any of them as the section it requested.
         const bool configResponse = responseVariant == meshtastic_AdminMessage_get_config_response_tag ||
                                     responseVariant == meshtastic_AdminMessage_get_module_config_response_tag;
-        if (configResponse && configTag != (pb_size_t)o.configType + 1)
+        if (configResponse && configTag != o.configTag)
             continue;
         o.to = 0; // consume: one request authorizes one response, no replay within the window
         return true;
