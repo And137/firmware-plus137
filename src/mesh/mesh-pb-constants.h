@@ -184,8 +184,25 @@ static inline int get_max_num_nodes()
 #endif // platform
 #endif // WARM_NODE_COUNT
 
+/// Channels in the stock channel file (/prefs/channels.proto) and all that a stock client ever sees
+#define STOCK_NUM_CHANNELS (member_size(meshtastic_ChannelFile, channels) / member_size(meshtastic_ChannelFile, channels[0]))
+
+// FW+137: channels 9-16 ("extended"), kept in their own file (/prefs/channels-ext.proto) so the stock channel file stays
+// readable by stock firmware: a downgrade keeps channels 1-8 and drops 9-16. Only a Mesh+ 137 client that announced
+// itself (FWPLUS_CLIENT_HEARTBEAT_NONCE) gets them in its config download and gets packets heard on them.
+#ifndef FWPLUS_EXT_CHANNELS
+#define FWPLUS_EXT_CHANNELS 1
+#endif
+
 /// Max number of channels allowed
-#define MAX_NUM_CHANNELS (member_size(meshtastic_ChannelFile, channels) / member_size(meshtastic_ChannelFile, channels[0]))
+#if FWPLUS_EXT_CHANNELS
+#define MAX_NUM_CHANNELS (2 * STOCK_NUM_CHANNELS)
+#else
+#define MAX_NUM_CHANNELS STOCK_NUM_CHANNELS
+#endif
+
+/// Heartbeat nonce by which Mesh+ 137 tells this connection it understands channels 9-16 (stock FW ignores it)
+#define FWPLUS_CLIENT_HEARTBEAT_NONCE 0xF137C4A9u
 
 // Traffic Management module configuration
 // Enabled by default; TINY parts (STM32WL) are excluded due to RAM constraints (MAX_NUM_NODES=10).

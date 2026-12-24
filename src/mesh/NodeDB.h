@@ -121,6 +121,10 @@ DeviceState versions used to be defined in the .proto file but really only this 
 extern meshtastic_DeviceState devicestate;
 extern meshtastic_NodeDatabase nodeDatabase;
 extern meshtastic_ChannelFile channelFile;
+#if FWPLUS_EXT_CHANNELS
+/// FW+137: channels 9-16 (indices STOCK_NUM_CHANNELS..MAX_NUM_CHANNELS-1), saved apart from channelFile
+extern meshtastic_ChannelFile channelFileExt;
+#endif
 extern meshtastic_MyNodeInfo &myNodeInfo;
 extern meshtastic_LocalConfig config;
 extern meshtastic_DeviceUIConfig uiconfig;
@@ -152,7 +156,9 @@ constexpr RadioProfileStoragePaths radioProfileStoragePaths(bool eventMode)
 }
 
 // Reserve event files and their atomic temporaries before seeding, preventing retry formatting on full storage.
-static constexpr size_t EVENT_PROFILE_STORAGE_RESERVATION_BYTES = 2 * (meshtastic_LocalConfig_size + meshtastic_ChannelFile_size);
+// FW+137: the extended channel file (channels 9-16) is one more channel file.
+static constexpr size_t EVENT_PROFILE_STORAGE_RESERVATION_BYTES =
+    2 * (meshtastic_LocalConfig_size + (FWPLUS_EXT_CHANNELS ? 2 : 1) * meshtastic_ChannelFile_size);
 
 constexpr bool hasEventProfileStorageSpace(size_t totalBytes, size_t usedBytes)
 {
@@ -173,6 +179,12 @@ static constexpr const char *configFileName = RADIO_PROFILE_STORAGE.config;
 static constexpr const char *channelFileName = RADIO_PROFILE_STORAGE.channels;
 static constexpr const char *backupFileName = RADIO_PROFILE_STORAGE.backup;
 static constexpr const char *uiconfigFileName = "/prefs/uiconfig.proto";
+// FW+137 channels 9-16: a file stock firmware never opens, so a downgrade keeps the stock channel file intact.
+#if USERPREFS_EVENT_MODE
+static constexpr const char *channelExtFileName = "/prefs/event-channels-ext.proto";
+#else
+static constexpr const char *channelExtFileName = "/prefs/channels-ext.proto";
+#endif
 static constexpr const char *moduleConfigFileName = "/prefs/module.proto";
 
 // An unverified config load only endangers the radio profile, so only these files take part in
@@ -180,7 +192,7 @@ static constexpr const char *moduleConfigFileName = "/prefs/module.proto";
 inline bool isRadioProfileFile(const char *filename)
 {
     return strcmp(filename, configFileName) == 0 || strcmp(filename, channelFileName) == 0 ||
-           strcmp(filename, backupFileName) == 0;
+           strcmp(filename, channelExtFileName) == 0 || strcmp(filename, backupFileName) == 0;
 }
 
 /// "No trustworthy arrival time", as distinct from "zero seconds ago". Deliberately huge so the
@@ -809,6 +821,10 @@ class NodeDB
     /// Reinit device state from scratch (not loading from disk)
     void installDefaultDeviceState(), installDefaultNodeDatabase(), installDefaultChannels(),
         installDefaultConfig(bool preserveKey), installDefaultModuleConfig();
+#if FWPLUS_EXT_CHANNELS
+    /// FW+137 channels 9-16: all disabled / read from their own file
+    void installDefaultExtChannels(), loadExtChannels();
+#endif
 
     /// write to flash
     /// @return true if the save was successful

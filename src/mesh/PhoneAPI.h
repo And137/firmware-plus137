@@ -130,6 +130,13 @@ class PhoneAPI
     uint32_t config_nonce = 0;
     uint32_t readIndex = 0;
 
+    /// FW+137: this connection's client announced itself as Mesh+ 137 (heartbeat FWPLUS_CLIENT_HEARTBEAT_NONCE), so it
+    /// gets channels 9-16 in its config and the packets heard on them. Everyone else sees exactly the 8 stock channels.
+    bool fwplusClient = false;
+
+    /// FW+137: a packet on channels 9-16, hidden from clients that did not announce themselves
+    static bool isFwPlusExtChannelPacket(const meshtastic_MeshPacket &p);
+
     std::vector<meshtastic_FileInfo> filesManifest = {};
 
     void resetReadIndex() { readIndex = 0; }

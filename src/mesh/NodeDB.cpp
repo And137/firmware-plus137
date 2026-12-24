@@ -99,6 +99,9 @@ meshtastic_LocalConfig config;
 meshtastic_DeviceUIConfig uiconfig{.screen_brightness = 153, .screen_timeout = 30};
 meshtastic_LocalModuleConfig moduleConfig;
 meshtastic_ChannelFile channelFile;
+#if FWPLUS_EXT_CHANNELS
+meshtastic_ChannelFile channelFileExt;
+#endif
 
 #ifdef USERPREFS_USE_ADMIN_KEY_0
 static unsigned char userprefs_admin_key_0[] = USERPREFS_USE_ADMIN_KEY_0;
@@ -493,6 +496,9 @@ NodeDB::NodeDB()
     uint32_t nodeDatabaseCRC = crc32Buffer(&nodeDatabase, sizeof(nodeDatabase));
     uint32_t configCRC = crc32Buffer(&config, sizeof(config));
     uint32_t channelFileCRC = crc32Buffer(&channelFile, sizeof(channelFile));
+#if FWPLUS_EXT_CHANNELS
+    uint32_t channelFileExtCRC = crc32Buffer(&channelFileExt, sizeof(channelFileExt));
+#endif
 
     int saveWhat = 0;
     // Re-read the device id from silicon each boot via the per-arch getDeviceId(); clear the
@@ -693,6 +699,10 @@ NodeDB::NodeDB()
         saveWhat |= SEGMENT_CONFIG;
     if (channelFileCRC != crc32Buffer(&channelFile, sizeof(channelFile)))
         saveWhat |= SEGMENT_CHANNELS;
+#if FWPLUS_EXT_CHANNELS
+    if (channelFileExtCRC != crc32Buffer(&channelFileExt, sizeof(channelFileExt)))
+        saveWhat |= SEGMENT_CHANNELS;
+#endif
 
     if (config.position.gps_enabled) {
         config.position.gps_mode = meshtastic_Config_PositionConfig_GpsMode_ENABLED;
@@ -852,7 +862,7 @@ void NodeDB::resetRadioConfig(bool is_fresh_install)
         radioGeneration++;
     }
 
-    if (channelFile.channels_count != MAX_NUM_CHANNELS) {
+    if (channelFile.channels_count != STOCK_NUM_CHANNELS) {
         LOG_INFO("Set default channel and radio prefs");
 
         channels.initDefaults();
@@ -1921,7 +1931,35 @@ void NodeDB::installDefaultChannels()
     LOG_INFO("Install default ChannelFile");
     memset(&channelFile, 0, sizeof(meshtastic_ChannelFile));
     channelFile.version = DEVICESTATE_CUR_VER;
+#if FWPLUS_EXT_CHANNELS
+    installDefaultExtChannels();
+#endif
 }
+
+#if FWPLUS_EXT_CHANNELS
+void NodeDB::installDefaultExtChannels()
+{
+    // Zeroed entries carry no settings, so Channels::fixupChannel() turns them into disabled channels 9-16.
+    memset(&channelFileExt, 0, sizeof(meshtastic_ChannelFile));
+    channelFileExt.version = DEVICESTATE_CUR_VER;
+    channelFileExt.channels_count = STOCK_NUM_CHANNELS;
+}
+
+void NodeDB::loadExtChannels()
+{
+    memset(&channelFileExt, 0, sizeof(meshtastic_ChannelFile));
+    LoadFileResult state = loadProto(channelExtFileName, meshtastic_ChannelFile_size, sizeof(meshtastic_ChannelFile),
+                                     &meshtastic_ChannelFile_msg, &channelFileExt);
+    if (state != LoadFileResult::LOAD_SUCCESS) {
+        // No file yet (first boot after an upgrade from stock or an older FW+): channels 9-16 start disabled.
+        installDefaultExtChannels();
+        return;
+    }
+    LOG_INFO("Loaded saved channels 9-16 (%u)", (unsigned)channelFileExt.channels_count);
+    // A short file only lacks disabled channels: the zeroed tail stands in for them.
+    channelFileExt.channels_count = STOCK_NUM_CHANNELS;
+}
+#endif
 
 void NodeDB::resetNodes(bool keepFavorites)
 {
@@ -2995,6 +3033,9 @@ void NodeDB::loadFromDisk()
             LOG_INFO("Loaded saved channelFile v%d", channelFile.version);
         }
     }
+#if FWPLUS_EXT_CHANNELS
+    loadExtChannels();
+#endif
 
     state = loadProto(uiconfigFileName, meshtastic_DeviceUIConfig_size, sizeof(meshtastic_DeviceUIConfig),
                       &meshtastic_DeviceUIConfig_msg, &uiconfig);
@@ -3327,7 +3368,13 @@ bool NodeDB::saveChannelsToDisk()
     spiLock->unlock();
 #endif
 
-    return saveProto(channelFileName, meshtastic_ChannelFile_size, &meshtastic_ChannelFile_msg, &channelFile);
+    bool ok = saveProto(channelFileName, meshtastic_ChannelFile_size, &meshtastic_ChannelFile_msg, &channelFile);
+#if FWPLUS_EXT_CHANNELS
+    // FW+137: channels 9-16 in their own file; channelFile above holds exactly the 8 a stock firmware reads.
+    channelFileExt.version = channelFile.version;
+    ok &= saveProto(channelExtFileName, meshtastic_ChannelFile_size, &meshtastic_ChannelFile_msg, &channelFileExt);
+#endif
+    return ok;
 }
 
 bool NodeDB::saveDeviceStateToDisk()

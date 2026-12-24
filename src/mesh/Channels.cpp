@@ -183,7 +183,7 @@ void Channels::initDefaultChannel(ChannelIndex chIndex)
     ch.has_settings = true;
     ch.role = chIndex == 0 ? meshtastic_Channel_Role_PRIMARY : meshtastic_Channel_Role_SECONDARY;
 
-    static_assert(MAX_NUM_CHANNELS == 8, "the userPrefs switch below covers indices 0-7");
+    static_assert(STOCK_NUM_CHANNELS == 8, "the userPrefs switch below covers indices 0-7");
 
 // bin/platformio-custom.py completes every field of an index the vendor configured, so no field is
 // individually optional here and a new index costs one case rather than eighteen lines.
@@ -318,8 +318,11 @@ int16_t Channels::setCrypto(ChannelIndex chIndex)
 
 void Channels::initDefaults()
 {
-    channelFile.channels_count = MAX_NUM_CHANNELS;
-    for (int i = 0; i < channelFile.channels_count; i++)
+    channelFile.channels_count = STOCK_NUM_CHANNELS;
+#if FWPLUS_EXT_CHANNELS
+    channelFileExt.channels_count = STOCK_NUM_CHANNELS;
+#endif
+    for (int i = 0; i < getNumChannels(); i++)
         fixupChannel(i);
     initDefaultLoraConfig();
 
@@ -337,16 +340,21 @@ void Channels::onConfigChanged()
     // Make sure the phone hasn't mucked anything up. Settle the primary first: fixupChannel()
     // hashes through getKey(), which follows a keyless secondary to primaryIndex.
     bool hasPrimary = false;
-    for (int i = 0; i < channelFile.channels_count; i++) {
-        const meshtastic_Channel &ch = getByIndex(i);
+    for (int i = 0; i < getNumChannels(); i++) {
+        meshtastic_Channel &ch = getByIndex(i);
 
+        // FW+137: the primary stays among channels 1-8, the only ones a stock client or firmware knows
+        if (isExtChannel(i) && ch.role == meshtastic_Channel_Role_PRIMARY) {
+            LOG_WARN("Channel %d cannot be primary, made secondary", i + 1);
+            ch.role = meshtastic_Channel_Role_SECONDARY;
+        }
         if (ch.has_settings && ch.role == meshtastic_Channel_Role_PRIMARY) {
             primaryIndex = i;
             hasPrimary = true;
         }
     }
 
-    for (int i = 0; i < channelFile.channels_count; i++)
+    for (int i = 0; i < getNumChannels(); i++)
         fixupChannel(i);
 
     // Enforce the invariant that primaryIndex references a PRIMARY channel: a malformed config can
@@ -362,7 +370,7 @@ void Channels::onConfigChanged()
         }
         LOG_WARN("Config has no PRIMARY channel, restored one at slot %u", primaryIndex);
         // The key every keyless secondary resolves through just changed, so re-run the lot
-        for (int i = 0; i < channelFile.channels_count; i++)
+        for (int i = 0; i < getNumChannels(); i++)
             fixupChannel(i);
     }
 #if !MESHTASTIC_EXCLUDE_MQTT
@@ -376,11 +384,15 @@ void Channels::onConfigChanged()
 meshtastic_Channel &Channels::getByIndex(ChannelIndex chIndex)
 {
     // remove this assert cause malformed packets can make our firmware reboot here.
-    if (chIndex < channelFile.channels_count) { // This should be equal to MAX_NUM_CHANNELS
+    if (chIndex < getNumChannels()) { // This should be equal to MAX_NUM_CHANNELS
+#if FWPLUS_EXT_CHANNELS
+        if (chIndex >= STOCK_NUM_CHANNELS)
+            return channelFileExt.channels[chIndex - STOCK_NUM_CHANNELS];
+#endif
         meshtastic_Channel *ch = channelFile.channels + chIndex;
         return *ch;
     } else {
-        LOG_ERROR("Invalid channel index %d > %d, malformed packet received?", chIndex, channelFile.channels_count);
+        LOG_ERROR("Invalid channel index %d > %d, malformed packet received?", chIndex, getNumChannels());
         return dummyChannel;
     }
 }
@@ -389,7 +401,7 @@ meshtastic_Channel &Channels::getByName(const char *chName)
 {
     for (ChannelIndex i = 0; i < getNumChannels(); i++) {
         if (strcasecmp(getGlobalId(i), chName) == 0) {
-            return channelFile.channels[i];
+            return getByIndex(i);
         }
     }
 
@@ -400,13 +412,22 @@ void Channels::setChannel(const meshtastic_Channel &c)
 {
     meshtastic_Channel &old = getByIndex(c.index);
 
+    // FW+137: channels 9-16 can never be primary (stock clients and firmware would lose it), so keep them secondary
+    bool newPrimary = c.role == meshtastic_Channel_Role_PRIMARY;
+    if (newPrimary && isExtChannel(c.index)) {
+        LOG_WARN("Channel %d cannot be primary, stored as secondary", c.index + 1);
+        newPrimary = false;
+    }
+
     // if this is the new primary, demote any existing roles
-    if (c.role == meshtastic_Channel_Role_PRIMARY)
+    if (newPrimary)
         for (int i = 0; i < getNumChannels(); i++)
-            if (channelFile.channels[i].role == meshtastic_Channel_Role_PRIMARY)
-                channelFile.channels[i].role = meshtastic_Channel_Role_SECONDARY;
+            if (getByIndex(i).role == meshtastic_Channel_Role_PRIMARY)
+                getByIndex(i).role = meshtastic_Channel_Role_SECONDARY;
 
     old = c; // slam in the new settings/role
+    if (isExtChannel(c.index) && old.role == meshtastic_Channel_Role_PRIMARY)
+        old.role = meshtastic_Channel_Role_SECONDARY;
 }
 
 bool Channels::anyMqttEnabled()
@@ -417,10 +438,12 @@ bool Channels::anyMqttEnabled()
         return false;
     }
 #endif
-    for (int i = 0; i < getNumChannels(); i++)
-        if (channelFile.channels[i].role != meshtastic_Channel_Role_DISABLED && channelFile.channels[i].has_settings &&
-            (channelFile.channels[i].settings.downlink_enabled || channelFile.channels[i].settings.uplink_enabled))
+    for (int i = 0; i < getNumChannels(); i++) {
+        const meshtastic_Channel &ch = getByIndex(i);
+        if (ch.role != meshtastic_Channel_Role_DISABLED && ch.has_settings &&
+            (ch.settings.downlink_enabled || ch.settings.uplink_enabled))
             return true;
+    }
 
     return false;
 }
@@ -503,6 +526,19 @@ bool Channels::usesPublicKey(ChannelIndex chIndex)
 {
     // Delegates to the pure, on-disk-struct variant so the two can't drift. getByIndex() reads the same
     // global channelFile, so this is behavior-preserving for the position-precision clamp callers.
+#if FWPLUS_EXT_CHANNELS
+    if (isExtChannel(chIndex)) {
+        // FW+137 channels 9-16 live in channelFileExt; a keyless one uses the primary's key, always among 1-8.
+        if (chIndex >= getNumChannels())
+            return false;
+        const meshtastic_Channel &ch = getByIndex(chIndex);
+        if (!ch.has_settings || ch.role == meshtastic_Channel_Role_DISABLED)
+            return false;
+        if (ch.settings.psk.size == 0)
+            return channelFileUsesPublicKey(channelFile, getPrimaryIndex());
+        return channelFileUsesPublicKey(channelFileExt, chIndex - STOCK_NUM_CHANNELS);
+    }
+#endif
     return channelFileUsesPublicKey(channelFile, chIndex);
 }
 

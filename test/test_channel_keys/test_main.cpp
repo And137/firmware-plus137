@@ -368,7 +368,11 @@ void test_onconfigchanged_restores_default_when_all_disabled()
     // Every slot DISABLED (zeroed): promoting a zeroed slot would create a plaintext
     // primary, so the restore must install the stock default channel instead.
     memset(&channelFile, 0, sizeof(channelFile));
-    channelFile.channels_count = MAX_NUM_CHANNELS;
+    channelFile.channels_count = STOCK_NUM_CHANNELS;
+#if FWPLUS_EXT_CHANNELS
+    memset(&channelFileExt, 0, sizeof(channelFileExt));
+    channelFileExt.channels_count = STOCK_NUM_CHANNELS;
+#endif
     channels.onConfigChanged();
 
     meshtastic_Channel &ch = channels.getByIndex(channels.getPrimaryIndex());
@@ -406,6 +410,39 @@ void test_setchannel_demotes_old_primary()
     channels.onConfigChanged();
     TEST_ASSERT_EQUAL_UINT8(1, channels.getPrimaryIndex());
 }
+
+#if FWPLUS_EXT_CHANNELS
+// FW+137: channels 9-16 live in channelFileExt, never in the stock channel file, and can never become the primary.
+void test_fwplus_ext_channel_is_stored_apart_and_never_primary()
+{
+    static const uint8_t psk[1] = {0x03};
+    meshtastic_Channel c = meshtastic_Channel_init_zero;
+    c.index = STOCK_NUM_CHANNELS + 1; // channel 10
+    c.role = meshtastic_Channel_Role_PRIMARY;
+    c.has_settings = true;
+    strncpy(c.settings.name, "ext", sizeof(c.settings.name) - 1);
+    memcpy(c.settings.psk.bytes, psk, sizeof(psk));
+    c.settings.psk.size = sizeof(psk);
+
+    memset(&channelFileExt, 0, sizeof(channelFileExt));
+    channelFileExt.channels_count = STOCK_NUM_CHANNELS;
+    channels.onConfigChanged();
+
+    const ChannelIndex primaryBefore = channels.getPrimaryIndex();
+    channels.setChannel(c);
+    channels.onConfigChanged();
+
+    TEST_ASSERT_EQUAL_UINT8(MAX_NUM_CHANNELS, channels.getNumChannels());
+    TEST_ASSERT_EQUAL_STRING("ext", channelFileExt.channels[1].settings.name);
+    TEST_ASSERT_EQUAL(meshtastic_Channel_Role_SECONDARY, channels.getByIndex(STOCK_NUM_CHANNELS + 1).role);
+    TEST_ASSERT_EQUAL(meshtastic_Channel_Role_PRIMARY, channels.getByIndex(primaryBefore).role);
+    TEST_ASSERT_EQUAL_UINT8(primaryBefore, channels.getPrimaryIndex());
+    TEST_ASSERT_TRUE(channels.setActiveByIndex(STOCK_NUM_CHANNELS + 1) >= 0);
+    TEST_ASSERT_TRUE(Channels::isExtChannel(STOCK_NUM_CHANNELS));
+    TEST_ASSERT_FALSE(Channels::isExtChannel(STOCK_NUM_CHANNELS - 1));
+    TEST_ASSERT_FALSE(Channels::isExtChannel(MAX_NUM_CHANNELS));
+}
+#endif
 
 // =====================================================================================
 // Group 5: decryptForHash() bounds - regression pin for #11046 (cfecef537). Pre-fix the
@@ -570,6 +607,9 @@ void test_perhapsdecode_unknown_hash_is_opaque()
 void setUp(void)
 {
     memset(&channelFile, 0, sizeof(channelFile));
+#if FWPLUS_EXT_CHANNELS
+    memset(&channelFileExt, 0, sizeof(channelFileExt));
+#endif
     memset(&config, 0, sizeof(config));
     owner.is_licensed = false;
     channels.initDefaults(); // 8 slots + default lora config; only slot 0 populated
@@ -622,6 +662,9 @@ CK_TEST_ENTRY void setup()
     RUN_TEST(test_onconfigchanged_promotes_demoted_primary_slot_keeping_key);
     RUN_TEST(test_onconfigchanged_restores_default_when_all_disabled);
     RUN_TEST(test_setchannel_demotes_old_primary);
+#if FWPLUS_EXT_CHANNELS
+    RUN_TEST(test_fwplus_ext_channel_is_stored_apart_and_never_primary);
+#endif
 
     printf("\n=== decryptForHash bounds (#11046) ===\n");
     RUN_TEST(test_decryptforhash_rejects_out_of_range_index);

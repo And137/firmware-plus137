@@ -63,7 +63,20 @@ class Channels
     /** The index of the primary channel */
     ChannelIndex getPrimaryIndex() const { return primaryIndex; }
 
-    ChannelIndex getNumChannels() { return channelFile.channels_count; }
+    ChannelIndex getNumChannels()
+    {
+#if FWPLUS_EXT_CHANNELS
+        // FW+137: channels 9-16 only follow a complete stock table, so no index ever shifts between the two files.
+        if (channelFile.channels_count < STOCK_NUM_CHANNELS)
+            return channelFile.channels_count;
+        return STOCK_NUM_CHANNELS + channelFileExt.channels_count;
+#else
+        return channelFile.channels_count;
+#endif
+    }
+
+    /// FW+137: true for channels 9-16, which stock clients never see and which can never be the primary
+    static bool isExtChannel(uint32_t chIndex) { return chIndex >= STOCK_NUM_CHANNELS && chIndex < MAX_NUM_CHANNELS; }
 
     /// Called by NodeDB on initial boot when the radio config settings are unset.  Set a default single channel config.
     void initDefaults();

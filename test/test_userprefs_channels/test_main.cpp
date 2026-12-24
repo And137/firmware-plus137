@@ -146,7 +146,7 @@ static void test_stock_build_writes_only_index_zero()
 
 static void test_stock_build_fills_the_whole_table()
 {
-    TEST_ASSERT_EQUAL_UINT(MAX_NUM_CHANNELS, channelFile.channels_count);
+    TEST_ASSERT_EQUAL_UINT(STOCK_NUM_CHANNELS, channelFile.channels_count);
 }
 
 #endif

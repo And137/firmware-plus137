@@ -409,6 +409,7 @@ void PhoneAPI::close()
         config_state = 0;
         pauseBluetoothLogging = false;
         heartbeatReceived = false;
+        fwplusClient = false;
 #ifdef MESHTASTIC_PHONEAPI_ACCESS_CONTROL
         {
             concurrency::LockGuard g(&g_authSlotsMutex);
@@ -515,6 +516,10 @@ bool PhoneAPI::handleToRadio(const uint8_t *buf, size_t bufLength)
                     nodeInfoModule->sendOurNodeInfo(NODENUM_BROADCAST, true, 0, true);
                 }
             } else {
+                if (toRadioScratch.heartbeat.nonce == FWPLUS_CLIENT_HEARTBEAT_NONCE && !fwplusClient) {
+                    LOG_INFO("Client is Mesh+ 137: channels 9-16 enabled for this connection");
+                    fwplusClient = true;
+                }
                 LOG_TRACE("Got client heartbeat");
                 heartbeatReceived = true;
             }
@@ -696,8 +701,8 @@ size_t PhoneAPI::getFromRadio(uint8_t *buf)
             fromRadioScratch.channel = channels.getByIndex(config_state);
         }
         config_state++;
-        // Advance when we have sent all of our Channels
-        if (config_state >= MAX_NUM_CHANNELS) {
+        // Advance when we have sent all of our Channels: FW+137 channels 9-16 only to a Mesh+ 137 client
+        if (config_state >= (fwplusClient ? channels.getNumChannels() : STOCK_NUM_CHANNELS)) {
             LOG_DEBUG("Send channels %d", config_state);
             state = STATE_SEND_CONFIG;
             config_state = _meshtastic_AdminMessage_ConfigType_MIN + 1;
@@ -1007,6 +1012,10 @@ size_t PhoneAPI::getFromRadio(uint8_t *buf)
             // Just in case we stored a different user.id in the past, but should never happen going forward
             sprintf(infoToSend.user.id, "!%08x", infoToSend.num);
 
+            // FW+137: a node heard only on channels 9-16 points a stock client at its primary channel instead
+            if (!fwplusClient && Channels::isExtChannel(infoToSend.channel))
+                infoToSend.channel = 0;
+
             fromRadioScratch.which_payload_variant = meshtastic_FromRadio_node_info_tag;
             fromRadioScratch.node_info = infoToSend;
             prefetchNodeInfos();
@@ -1110,10 +1119,14 @@ size_t PhoneAPI::getFromRadio(uint8_t *buf)
             // popReplayPacket advances through positions->telemetry->environment->status,
             // and flips replayPhase back to IDLE when everything has been drained.
             meshtastic_MeshPacket replayPkt;
-            if (popReplayPacket(replayPkt)) {
+            // FW+137: a cached packet from channels 9-16 is skipped for a stock client, taking the next one instead
+            while (popReplayPacket(replayPkt)) {
+                if (!fwplusClient && isFwPlusExtChannelPacket(replayPkt))
+                    continue;
                 printPacket("replay packet to phone", &replayPkt);
                 fromRadioScratch.which_payload_variant = meshtastic_FromRadio_packet_tag;
                 fromRadioScratch.packet = replayPkt;
+                break;
             }
         }
         break;
@@ -1691,6 +1704,12 @@ void PhoneAPI::releaseClientNotification()
 /**
  * Return true if we have data available to send to the phone
  */
+bool PhoneAPI::isFwPlusExtChannelPacket(const meshtastic_MeshPacket &p)
+{
+    // Only a decoded packet carries a channel index; an undecoded one carries the channel hash instead.
+    return p.which_payload_variant == meshtastic_MeshPacket_decoded_tag && Channels::isExtChannel(p.channel);
+}
+
 bool PhoneAPI::available()
 {
     switch (state) {
@@ -1754,6 +1773,12 @@ bool PhoneAPI::available()
 
         if (!packetForPhone)
             packetForPhone = service->getForPhone();
+        // FW+137: channels 9-16 stay hidden from stock clients. Dropped here, before available() says yes, so the
+        // client never reads an empty answer, which over BLE would mean "queue drained".
+        while (packetForPhone && !fwplusClient && isFwPlusExtChannelPacket(*packetForPhone)) {
+            releasePhonePacket();
+            packetForPhone = service->getForPhone();
+        }
         hasPacket = !!packetForPhone;
         if (hasPacket)
             return true;

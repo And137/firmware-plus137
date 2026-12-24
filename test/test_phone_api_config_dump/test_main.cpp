@@ -112,8 +112,8 @@ PhoneAPITestShim *api = nullptr;
 void configureTestChannels()
 {
     channelFile = meshtastic_ChannelFile_init_default;
-    channelFile.channels_count = MAX_NUM_CHANNELS;
-    for (pb_size_t i = 0; i < MAX_NUM_CHANNELS; i++) {
+    channelFile.channels_count = STOCK_NUM_CHANNELS;
+    for (pb_size_t i = 0; i < STOCK_NUM_CHANNELS; i++) {
         channelFile.channels[i].index = (int8_t)i;
         channelFile.channels[i].has_settings = true;
         channelFile.channels[i].role = i == 0 ? meshtastic_Channel_Role_PRIMARY : meshtastic_Channel_Role_SECONDARY;
@@ -261,7 +261,7 @@ void assertSeededPair(uint32_t first, uint32_t second)
 // --- Tests ---
 
 // The full documented sequence, section by section, ending in the nonce echo. Also pins the
-// channel section: exactly MAX_NUM_CHANNELS messages, indices 0..7 in order, between
+// channel section: exactly STOCK_NUM_CHANNELS messages, indices 0..7 in order, between
 // region_presets and the first config.
 void test_full_want_config_dump_emits_documented_sequence()
 {
@@ -282,17 +282,17 @@ void test_full_want_config_dump_emits_documented_sequence()
     // Bound the raw indexing below: header + channels + configs + moduleConfigs + 2 seeded
     // node_infos + complete is the minimum a full dump can be.
     TEST_ASSERT_GREATER_OR_EQUAL_UINT(
-        NUM_SINGLETON_PREFIX + MAX_NUM_CHANNELS + NUM_CONFIG_MESSAGES + NUM_MODULE_CONFIG_MESSAGES + 3, t.variants.size());
+        NUM_SINGLETON_PREFIX + STOCK_NUM_CHANNELS + NUM_CONFIG_MESSAGES + NUM_MODULE_CONFIG_MESSAGES + 3, t.variants.size());
 
     // Channel section: contiguous, complete, ordered.
     const size_t channelStart = NUM_SINGLETON_PREFIX;
-    TEST_ASSERT_EQUAL_UINT((unsigned)MAX_NUM_CHANNELS, t.channelIndices.size());
-    for (unsigned i = 0; i < MAX_NUM_CHANNELS; i++) {
+    TEST_ASSERT_EQUAL_UINT((unsigned)STOCK_NUM_CHANNELS, t.channelIndices.size());
+    for (unsigned i = 0; i < STOCK_NUM_CHANNELS; i++) {
         TEST_ASSERT_EQUAL_UINT(meshtastic_FromRadio_channel_tag, t.variants[channelStart + i]);
         TEST_ASSERT_EQUAL_INT_MESSAGE((int)i, t.channelIndices[i], "channels must arrive as indices 0..7 in order");
     }
 
-    const size_t configStart = channelStart + MAX_NUM_CHANNELS;
+    const size_t configStart = channelStart + STOCK_NUM_CHANNELS;
     for (unsigned i = 0; i < NUM_CONFIG_MESSAGES; i++)
         TEST_ASSERT_EQUAL_UINT(meshtastic_FromRadio_config_tag, t.variants[configStart + i]);
 
@@ -323,7 +323,7 @@ void test_full_want_config_dump_emits_documented_sequence()
     TEST_ASSERT_EQUAL_UINT(1, countVariant(t, meshtastic_FromRadio_region_presets_tag));
     TEST_ASSERT_EQUAL_UINT(1, countVariant(t, meshtastic_FromRadio_config_complete_id_tag));
     TEST_ASSERT_EQUAL_UINT(0, t.queueStatusCount);
-    TEST_ASSERT_EQUAL_UINT(NUM_SINGLETON_PREFIX + MAX_NUM_CHANNELS + NUM_CONFIG_MESSAGES + NUM_MODULE_CONFIG_MESSAGES + 2 +
+    TEST_ASSERT_EQUAL_UINT(NUM_SINGLETON_PREFIX + STOCK_NUM_CHANNELS + NUM_CONFIG_MESSAGES + NUM_MODULE_CONFIG_MESSAGES + 2 +
                                t.fileInfoCount + 1,
                            t.variants.size());
 }
@@ -411,7 +411,7 @@ void test_only_config_nonce_skips_other_nodeinfos()
     TEST_ASSERT_EQUAL_UINT(1, countVariant(t, meshtastic_FromRadio_node_info_tag)); // own record only
     TEST_ASSERT_EQUAL_UINT(1, t.nodeNums.size());
     TEST_ASSERT_EQUAL_UINT32(nodeDB->getNodeNum(), t.nodeNums[0]);
-    TEST_ASSERT_EQUAL_UINT((unsigned)MAX_NUM_CHANNELS, countVariant(t, meshtastic_FromRadio_channel_tag));
+    TEST_ASSERT_EQUAL_UINT((unsigned)STOCK_NUM_CHANNELS, countVariant(t, meshtastic_FromRadio_channel_tag));
     TEST_ASSERT_EQUAL_UINT(NUM_CONFIG_MESSAGES, t.configVariants.size());
     TEST_ASSERT_EQUAL_UINT(NUM_MODULE_CONFIG_MESSAGES, t.moduleConfigVariants.size());
     TEST_ASSERT_EQUAL_UINT32(SPECIAL_NONCE_ONLY_CONFIG, t.completeId);
@@ -474,7 +474,7 @@ void test_close_mid_dump_then_reconnect_restarts_clean()
     DumpTranscript t;
     TEST_ASSERT_TRUE(drainUntilComplete(t));
     TEST_ASSERT_EQUAL_UINT(meshtastic_FromRadio_my_info_tag, t.variants[0]);
-    TEST_ASSERT_EQUAL_UINT((unsigned)MAX_NUM_CHANNELS, t.channelIndices.size());
+    TEST_ASSERT_EQUAL_UINT((unsigned)STOCK_NUM_CHANNELS, t.channelIndices.size());
     TEST_ASSERT_EQUAL_UINT(NUM_CONFIG_MESSAGES, t.configVariants.size());
     TEST_ASSERT_EQUAL_UINT(NUM_MODULE_CONFIG_MESSAGES, t.moduleConfigVariants.size());
     TEST_ASSERT_EQUAL_UINT(1, countVariant(t, meshtastic_FromRadio_config_complete_id_tag));
@@ -489,15 +489,15 @@ void test_rehandshake_mid_dump_restarts_from_my_info()
 
     // Read into the middle of the config section (5 headers + 8 channels + 7 configs).
     meshtastic_FromRadio msg;
-    for (unsigned i = 0; i < NUM_SINGLETON_PREFIX + MAX_NUM_CHANNELS + 7; i++)
+    for (unsigned i = 0; i < NUM_SINGLETON_PREFIX + STOCK_NUM_CHANNELS + 7; i++)
         TEST_ASSERT_TRUE(readOneFromRadio(msg));
 
     startHandshake(SECOND_NONCE);
     DumpTranscript t;
     TEST_ASSERT_TRUE(drainUntilComplete(t));
     TEST_ASSERT_EQUAL_UINT_MESSAGE(meshtastic_FromRadio_my_info_tag, t.variants[0], "re-handshake must restart from my_info");
-    TEST_ASSERT_EQUAL_UINT((unsigned)MAX_NUM_CHANNELS, t.channelIndices.size());
-    for (unsigned i = 0; i < MAX_NUM_CHANNELS; i++)
+    TEST_ASSERT_EQUAL_UINT((unsigned)STOCK_NUM_CHANNELS, t.channelIndices.size());
+    for (unsigned i = 0; i < STOCK_NUM_CHANNELS; i++)
         TEST_ASSERT_EQUAL_INT((int)i, t.channelIndices[i]);
     TEST_ASSERT_EQUAL_UINT_MESSAGE(NUM_CONFIG_MESSAGES, t.configVariants.size(),
                                    "stale config_state leaked into the restarted dump");
@@ -590,7 +590,7 @@ void test_node_num_change_mid_dump_restarts_sync()
     startHandshake(FULL_DUMP_NONCE);
 
     meshtastic_FromRadio msg;
-    for (unsigned i = 0; i < NUM_SINGLETON_PREFIX + MAX_NUM_CHANNELS; i++)
+    for (unsigned i = 0; i < NUM_SINGLETON_PREFIX + STOCK_NUM_CHANNELS; i++)
         TEST_ASSERT_TRUE(readOneFromRadio(msg)); // through the channels, my_info long since sent
 
     mintIdentity();
@@ -609,7 +609,7 @@ void test_node_num_change_mid_dump_restarts_sync()
     TEST_ASSERT_EQUAL_UINT(NUM_SINGLETON_PREFIX - 1, sizeof(expectedPrefix) / sizeof(expectedPrefix[0]));
     for (unsigned i = 0; i < NUM_SINGLETON_PREFIX - 1; i++)
         TEST_ASSERT_EQUAL_UINT_MESSAGE(expectedPrefix[i], t.variants[i], "restarted dump changed the header sequence");
-    TEST_ASSERT_EQUAL_UINT((unsigned)MAX_NUM_CHANNELS, t.channelIndices.size());
+    TEST_ASSERT_EQUAL_UINT((unsigned)STOCK_NUM_CHANNELS, t.channelIndices.size());
     TEST_ASSERT_EQUAL_UINT_MESSAGE(NUM_CONFIG_MESSAGES, t.configVariants.size(), "restarted dump lost part of the config");
     TEST_ASSERT_EQUAL_UINT(NUM_MODULE_CONFIG_MESSAGES, t.moduleConfigVariants.size());
     TEST_ASSERT_EQUAL_UINT(1, t.nodeNums.size()); // our own record; this test seeds no remotes
