@@ -4,6 +4,11 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
+## Build 13729 (2026-12-25), dev
+- 16 channels: the 8 stock channels plus 8 FW+ channels (9-16 in Mesh+). The FW+ channels are kept in their own file `/prefs/channels-ext.proto`, so `channels.proto` stays as in stock firmware. The node sends channels 9-16 only to Mesh+ 137.38 or later (it says so in its heartbeat); stock apps and older Mesh+ see the usual 8. Going back to 13728 or to stock firmware keeps channels 1-8 and drops 9-16.
+- Security fixes from stock firmware (develop, November and December 2026): admin (#12242, #12729, #12746, #12748, #12762), PKI and routing (#12479, #12612, #12637, #12734, #12743), MQTT (#12728, #12737, #12764), phone API lockdown (#12727), file handling (#12731), low-entropy factory keys of Seeed XIAO nRF52840 kits (#12692). #12479: a node number is never taken from the reserved range (0-9, broadcast); a node stuck with one gets a new key at boot.
+- ESP32: only the new OTA loader (v1.0.1-plus137.1), as in 13728.
+
 ## Build 13728 (2026-12-23)
 - ESP32 OTA loader: every `.factory.bin` now carries only the new loader (fork of upstream PR #14, [And137/esp32-unified-ota-plus137](https://github.com/And137/esp32-unified-ota-plus137) v1.0.1-plus137.1, a new BLE address per OTA boot), tested by Bluetooth OTA from an iPhone (T-Beam, Heltec V3) and from Android (T-Beam). No more `.newloader.factory.bin`; the stock loader stays in 13727 and older. The release packing checks every factory image byte for byte for this loader. Updates from the app (`.bin`) never change the loader.
 - New build `hydra_blegrace` (suffix `HyG`): the same board as `hydra` (standard E22, no PSRAM) plus the Bluetooth link grace of 13725 without its advertising retry: the node does not nap (light sleep) while a phone sets up or pairs a link, and stays awake for a minute after the last connect or disconnect. On a Hydra with a router role the node napped during pairing (the pairing failed, and the nap during the link ended in a watchdog reset). All other builds keep the Bluetooth code of 13727.
