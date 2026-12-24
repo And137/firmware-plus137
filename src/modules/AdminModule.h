@@ -114,7 +114,7 @@ class AdminModule : public ProtobufModule<meshtastic_AdminMessage>, public Obser
         uint32_t requestId;         // our request's packet id; the response must echo it as request_id
         uint32_t sentAtMs;          // millis() when this request went out
         pb_size_t expectedResponse; // the one response variant this request authorizes
-        uint8_t configType;         // for get_config_request / get_module_config_request: the type we asked for
+        pb_size_t configTag; // for get_config_request / get_module_config_request: the payload tag the response must carry
         uint8_t key[32];            // pinned destination key when the request goes out over PKC
         bool keyValid;
         ChannelIndex channel; // without a pinned key, the channel the request went out on, which the response must use
