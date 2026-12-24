@@ -34,7 +34,7 @@ env:
 
 jobs:
   check-version:
-    if: github.repository == 'And137/firmware-plus137'
+    if: github.repository == 'And137/firmware-plus137' || github.repository == 'And137/firmware-plus137-dev'
     runs-on: ubuntu-latest
     outputs:
       fwplus: ${{ steps.version.outputs.fwplus }}
