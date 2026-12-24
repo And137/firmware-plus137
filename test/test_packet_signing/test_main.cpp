@@ -14,15 +14,19 @@
 //   - Only Strict drops a packet for lacking a signature, and not on an AES-CCM channel, nor an ack or
 //     other routing packet (it carries its own proof), a traceroute, or a key verification message.
 //   - A traceroute is never signed, and a signature on one is ignored: every hop rewrites it.
-//   - A bad or malformed signature drops the packet in every mode.
+//   - A bad or malformed signature drops the packet in every mode. A relay passes on one that failed against
+//     the key it holds (or the key a NodeInfo claims) as opaque traffic, unless it is to or from us.
 //   - Balanced and Strict refuse an unsigned identity update from a known signer, except on an
 //     AES-CCM channel (NodeDB::refusesUnsignedIdentity); Compatible accepts it.
+//   - An encrypted unicast from a sender whose key we do not hold is answered with PKI_UNKNOWN_PUBKEY, once per
+//     sender and id, and nothing else; every other undecodable frame is dropped silently.
 // The regressions guarded are both directions of each rule: signatures spent where they buy nothing
 // (Compatible, CCM), and unsigned traffic dropped or trusted where the rule says otherwise.
 //
 //   Group A  receive-side accept/reject matrix (verify, Strict, AES-CCM override, signer-bit learning)
 //   Group B  send-side signing policy (which outgoing packets perhapsEncode signs)
-//   Group C  routing pipeline ordering (authenticate before duplicate/retry/relay state)
+//   Group C  routing pipeline ordering (authenticate before duplicate/retry/relay state), and the opaque
+//            relay of a packet whose signature fails against our key
 //   Group E  decoded-ingress policy (checkXeddsaReceivePolicy, the plaintext-MQTT trust boundary)
 
 #include "MeshTypes.h" // include BEFORE TestUtil.h
@@ -136,6 +140,7 @@ class AuthPipelineRadio : public RadioInterface
     ErrorCode send(meshtastic_MeshPacket *p) override
     {
         sendCalls++;
+        lastSent = *p;
         packetPool.release(p);
         return failSend ? ERRNO_DISABLED : ERRNO_OK;
     }
@@ -159,9 +164,11 @@ class AuthPipelineRadio : public RadioInterface
     {
         sendCalls = cancelCalls = findCalls = removeCalls = 0;
         failSend = false;
+        lastSent = meshtastic_MeshPacket_init_zero;
     }
 
     bool failSend = false;
+    meshtastic_MeshPacket lastSent = meshtastic_MeshPacket_init_zero;
     uint32_t sendCalls = 0;
     uint32_t cancelCalls = 0;
     uint32_t findCalls = 0;
@@ -206,12 +213,18 @@ class AuthPipelineRouter : public ReliableRouter
 class AuthPipelineRoutingModule : public RoutingModule
 {
   public:
-    void sendAckNak(meshtastic_Routing_Error, NodeNum, PacketId, ChannelIndex, uint8_t = 0, bool = false,
+    void sendAckNak(meshtastic_Routing_Error error, NodeNum to, PacketId idFrom, ChannelIndex, uint8_t = 0, bool = false,
                     const meshtastic_MeshPacket * = nullptr) override
     {
         ackCalls++;
+        lastAckNak = {error, to, idFrom};
     }
     uint32_t ackCalls = 0;
+    struct AckNak {
+        meshtastic_Routing_Error error;
+        NodeNum to;
+        PacketId idFrom;
+    } lastAckNak{};
 };
 
 class AuthPipelineModule : public SinglePortModule
@@ -461,7 +474,7 @@ void test_A2_bad_signature_dropped(void)
     signWithCurrentKey(&p);
     p.decoded.xeddsa_signature.bytes[0] ^= 0xFF; // corrupt the signature
 
-    TEST_ASSERT_EQUAL(DECODE_POLICY_REJECT, roundTrip(&p));
+    TEST_ASSERT_EQUAL(DECODE_SIGNATURE_MISMATCH, roundTrip(&p));
 }
 
 // A3: signed packet but we have no key for the sender -> accepted unverified, signer bit NOT set.
@@ -650,7 +663,7 @@ void test_A15_strict_rejects_nodeinfo_key_without_identity_binding(void)
         pb_encode_to_bytes(p.decoded.payload.bytes, sizeof(p.decoded.payload.bytes), &meshtastic_User_msg, &user);
     signWithCurrentKey(&p);
 
-    TEST_ASSERT_EQUAL(DECODE_POLICY_REJECT, roundTrip(&p));
+    TEST_ASSERT_EQUAL(DECODE_SIGNATURE_MISMATCH, roundTrip(&p));
     TEST_ASSERT_NULL(mockNodeDB->getMeshNode(p.from));
 }
 
@@ -669,7 +682,7 @@ void test_A16_compatible_rejects_invalid_first_contact_nodeinfo(void)
         pb_encode_to_bytes(p.decoded.payload.bytes, sizeof(p.decoded.payload.bytes), &meshtastic_User_msg, &user);
     signWithCurrentKey(&p);
 
-    TEST_ASSERT_EQUAL(DECODE_POLICY_REJECT, roundTrip(&p));
+    TEST_ASSERT_EQUAL(DECODE_SIGNATURE_MISMATCH, roundTrip(&p));
 }
 
 #if WARM_NODE_COUNT > 0
@@ -755,7 +768,7 @@ void test_A20_bad_signature_dropped_on_aead_channel(void)
     signWithCurrentKey(&p);
     p.decoded.xeddsa_signature.bytes[0] ^= 0xFF;
 
-    TEST_ASSERT_EQUAL(DECODE_POLICY_REJECT, roundTrip(&p));
+    TEST_ASSERT_EQUAL(DECODE_SIGNATURE_MISMATCH, roundTrip(&p));
 }
 
 // A21-A23: a signed NodeInfo verified against a key we already store must be internally
@@ -790,7 +803,7 @@ void test_A21_signed_nodeinfo_advertising_another_key_dropped(void)
 
     meshtastic_MeshPacket p = makeSignedNodeInfo(signer, otherPub);
 
-    TEST_ASSERT_EQUAL(DECODE_POLICY_REJECT, roundTrip(&p));
+    TEST_ASSERT_EQUAL(DECODE_SIGNATURE_MISMATCH, roundTrip(&p));
     TEST_ASSERT_FALSE(nodeInfoLiteHasXeddsaSigned(mockNodeDB->getMeshNode(signer)));
 }
 
@@ -805,7 +818,7 @@ void test_A22_signed_nodeinfo_with_unbound_stored_key_dropped(void)
 
     meshtastic_MeshPacket p = makeSignedNodeInfo(REMOTE_NODE, pub);
 
-    TEST_ASSERT_EQUAL(DECODE_POLICY_REJECT, roundTrip(&p));
+    TEST_ASSERT_EQUAL(DECODE_SIGNATURE_MISMATCH, roundTrip(&p));
     TEST_ASSERT_FALSE(remoteSignerBit());
 }
 
@@ -1583,9 +1596,10 @@ static void runPipelineIngress(const meshtastic_MeshPacket &p)
     pipelineRouter->runOnce();
 }
 
-static void assertNoRejectedPipelineEffects(NodeNum sender, uint32_t lastHeardBefore)
+// opaqueRelays: a transit packet whose signature failed against our key is still relayed as opaque (C28).
+static void assertNoRejectedPipelineEffects(NodeNum sender, uint32_t lastHeardBefore, uint32_t opaqueRelays = 0)
 {
-    TEST_ASSERT_EQUAL(0, pipelineRadio->sendCalls);
+    TEST_ASSERT_EQUAL(opaqueRelays, pipelineRadio->sendCalls);
     TEST_ASSERT_EQUAL(0, pipelineRadio->cancelCalls);
     TEST_ASSERT_EQUAL(0, pipelineRadio->findCalls);
     TEST_ASSERT_EQUAL(0, pipelineRadio->removeCalls);
@@ -1610,7 +1624,7 @@ void test_C1_invalid_first_copy_does_not_poison_valid_same_id(void)
     meshtastic_MeshPacket invalid = makeSignedWirePacket(REMOTE_NODE, NODENUM_BROADCAST, id, 1, 2, 0, 0x31, false);
     moduleConfig.mqtt.enabled = true;
     runPipelineIngress(invalid);
-    assertNoRejectedPipelineEffects(REMOTE_NODE, lastHeard);
+    assertNoRejectedPipelineEffects(REMOTE_NODE, lastHeard, 1);
     TEST_ASSERT_FALSE(pipelineRouter->historyContains(&invalid));
 
     meshtastic_MeshPacket valid = makeSignedWirePacket(REMOTE_NODE, NODENUM_BROADCAST, id);
@@ -1636,7 +1650,7 @@ void test_C2_invalid_ordinary_duplicate_has_no_cancel_or_delivery_effects(void)
 
     meshtastic_MeshPacket invalid = makeSignedWirePacket(REMOTE_NODE, NODENUM_BROADCAST, id, 1, 2, 0, 0x32, false);
     runPipelineIngress(invalid);
-    assertNoRejectedPipelineEffects(REMOTE_NODE, lastHeard);
+    assertNoRejectedPipelineEffects(REMOTE_NODE, lastHeard, 1);
     TEST_ASSERT_TRUE(pipelineRouter->historyContains(&prior));
 }
 
@@ -1707,7 +1721,7 @@ void test_C5_invalid_upgrade_cannot_remove_pending_valid_send(void)
 
     meshtastic_MeshPacket invalid = makeSignedWirePacket(REMOTE_NODE, NODENUM_BROADCAST, id, 2, 2, 0, 0x36, false);
     runPipelineIngress(invalid);
-    assertNoRejectedPipelineEffects(REMOTE_NODE, lastHeard);
+    assertNoRejectedPipelineEffects(REMOTE_NODE, lastHeard, 1);
 
     // The rejected upgrade did not raise the history watermark or remove the queued valid copy;
     // a later authenticated replacement still performs the intended upgrade.
