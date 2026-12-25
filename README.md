@@ -79,9 +79,11 @@ Based on upstream `develop` from 2026-11-02.
 
 ## Version string
 
-`2.8.3.137<build><suffix>`, for example `2.8.3.1372HyPR` for build 2. The build number comes from `hydra_build.txt`
-and is shared by every environment; the firmware-plus137 numbering restarted at 1 (builds up to 40 used
-`2.8.3.<build><suffix>`). The same `137<build>` number is the FW+ version reported over OnDemand. The suffix
+`2.8.4.137<build><suffix>`, for example `2.8.4.13732HyPR` for build 32. The build number comes from `fwplus_build.txt`
+(`hydra_build.txt` up to build 13731) and is shared by every environment; the firmware-plus137 numbering restarted at 1
+(builds up to 40 used `2.8.3.<build><suffix>`). Up to build 13731 the version started with `2.8.3`, from 13732 with
+`2.8.4`; the code base stays Meshtastic `develop` 2.8.3 with the fixes listed in [CHANGELOG.md](CHANGELOG.md). The
+same `137<build>` number is the FW+ version reported over OnDemand. The suffix
 marks the board (see the table above): Hydra `Hy`, plus `P` for the E22P module and `R` for PSRAM; `nF` =
 Pro-micro, `Xn` = Xiao nRF52840, `Xs` = Xiao ESP32-S3, `HeW` / `He3` / `He4` = Heltec WSL V3 / V3 / V4, `Rak` =
 RAK4631; from build 1375 also the suffixes of the new boards in the table above. In build 1371 only the Hydra PSRAM / E22P builds had a

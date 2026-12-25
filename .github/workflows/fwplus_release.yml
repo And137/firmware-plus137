@@ -1,6 +1,6 @@
 # firmware-plus137 (FW+) release build.
 #
-# Pushing a tag v<major.minor.build>.137<hydra_build> (e.g. v2.8.3.1373) builds every release env in parallel, packs
+# Pushing a tag v<major.minor.build>.137<fwplus_build> (e.g. v2.8.4.13732) builds every release env in parallel, packs
 # the files with bin/fwplus_pack_release.py (version check in every image, ESP32 .factory.bin and .bin, nRF52 .uf2 and
 # -ota.zip, SHA256SUMS.txt) and creates a DRAFT GitHub release. Review it, add the release notes and publish it by hand.
 # It can also be started by hand for an existing tag (Actions -> FW+ release -> Run workflow).
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build, e.g. v2.8.3.1373'
+        description: 'Existing tag to build, e.g. v2.8.4.13732'
         required: true
       envs:
         description: >-
@@ -42,13 +42,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
-      # The tag must match version.properties + hydra_build.txt, or the images would carry another version.
+      # The tag must match version.properties + fwplus_build.txt, or the images would carry another version.
       - id: version
         run: |
           base=$(python3 -c "import configparser as c; p=c.ConfigParser(); p.read('version.properties'); v=p['VERSION']; print(f\"{v['major'].strip()}.{v['minor'].strip()}.{v['build'].strip()}\")")
-          fwplus="137$(tr -d '[:space:]' < hydra_build.txt)"
+          fwplus="137$(tr -d '[:space:]' < fwplus_build.txt)"
           if [ "$TAG" != "v${base}.${fwplus}" ]; then
-            echo "::error file=hydra_build.txt::tag $TAG does not match v${base}.${fwplus}"
+            echo "::error file=fwplus_build.txt::tag $TAG does not match v${base}.${fwplus}"
             exit 1
           fi
           echo "fwplus=${fwplus}" >> "$GITHUB_OUTPUT"

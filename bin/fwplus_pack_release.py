@@ -1,10 +1,10 @@
 """Pack FW+ release files from .pio/build into one folder.
 
 Usage: python bin/fwplus_pack_release.py <build dir, e.g. .pio/build> <out dir> <fw+ version, e.g. 1373> [<loader dir>]
-Used by .github/workflows/fwplus_release.yml and for local releases. The base version (2.8.3) comes from
+Used by .github/workflows/fwplus_release.yml and for local releases. The base version (2.8.4 from 13732) comes from
 version.properties.
 
-- Checks the version string baked into every image (2.8.3.<fw+ version><board suffix>); stops on a mismatch.
+- Checks the version string baked into every image (2.8.4.<fw+ version><board suffix>); stops on a mismatch.
 - From 13719 every file carries the upstream name firmware-<env>-<version>.<ext> (no board suffix: the env says which
   board it is), and each board ships only what is needed. The Mesh+ 137 app downloads exactly these names.
 - ESP32 (Hydra, classic boards, ESP32-S3): .factory.bin (full image with the MeshtasticOTA loader in ota_1, for esptool
@@ -64,7 +64,7 @@ def one(env, pattern):
 
 
 def check_version(env, path):
-    # Skips the ESP-IDF app descriptor ("v2.8.3.1373", from git describe when HEAD carries the release tag): only the
+    # Skips the ESP-IDF app descriptor ("v2.8.4.13732", from git describe when HEAD carries the release tag): only the
     # firmware's own version string, which ends in the board suffix, is checked.
     data = open(path, "rb").read()
     want = f"{BASE}.{B}{SUF[env]}"

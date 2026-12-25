@@ -2,7 +2,7 @@
 
 Changes per build of FW+137 (firmware-plus137), newest first. Boards, version string, flashing and the Hydra
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
-`2.8.3.137<build>`.
+`2.8.3.137<build>`, from 13732 `2.8.4.137<build>`.
 
 ## Build 13731 (2026-12-25), dev
 - Favorites: a favorite set by bare node ID (13730) is kept at restart. At boot the node drops entries that have no NodeInfo, keeping only ignored nodes; it now keeps favorites too. In 13730 a favorite for a node not heard yet was lost at the next restart.

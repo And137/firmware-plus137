@@ -4,19 +4,19 @@ import os
 run_number = os.getenv('GITHUB_RUN_NUMBER', '0')
 build_location = os.getenv('BUILD_LOCATION', 'local')
 
-# hydra: local build counter, appended to the version as "-v<n>"
-HYDRA_BUILD_FILE = "hydra_build.txt"
-# hydra: version format "<major>.<minor>.<build>.137<hydra build><board suffix>", e.g. "2.8.3.1372HyPR"; the suffix
+# fw+: build counter of the firmware-plus137 line, shared by every board (was hydra_build.txt up to build 13731)
+FWPLUS_BUILD_FILE = "fwplus_build.txt"
+# hydra: version format "<major>.<minor>.<build>.137<fw+ build><board suffix>", e.g. "2.8.4.13732HyPR"; the suffix
 # comes from platformio-custom.py (Hy/HyP/HyR/HyPR Hydra, nF, Xn, Xs). 137 marks the firmware-plus137 line; the build counter restarted at 1 with it. The same
 # "137<build>" number is the FW+ version OnDemand reports (FW_PLUS_VERSION).
 HYDRA_SERIES = 137
-# Same shape as upstream "2.8.3.<sha>", so the apps parse it as 2.8.3.
+# Same shape as upstream "2.8.4.<sha>", so the apps parse it as 2.8.4.
 # DeviceMetadata.firmware_version is char[18], so at most 17 chars + NUL
 MAX_VERSION_LEN = 17
 
-def readHydraBuild(projectDir):
+def readFwPlusBuild(projectDir):
     try:
-        with open(os.path.join(projectDir, HYDRA_BUILD_FILE)) as f:
+        with open(os.path.join(projectDir, FWPLUS_BUILD_FILE)) as f:
             return int(f.read().strip())
     except (OSError, ValueError):
         return None
@@ -24,7 +24,7 @@ def readHydraBuild(projectDir):
 def readProps(prefsLoc, buildSuffix=""):
     """Read the version of our project as a string
 
-    buildSuffix is appended to the hydra build number ("2.8.3.1372HyPR"; board suffixes in platformio-custom.py)."""
+    buildSuffix is appended to the FW+ build number ("2.8.4.13732HyPR"; board suffixes in platformio-custom.py)."""
 
     config = configparser.RawConfigParser()
     config.read(prefsLoc)
@@ -39,7 +39,7 @@ def readProps(prefsLoc, buildSuffix=""):
     verObj["display"] = verObj["short"]
 
     # hydra: the version with the FW+ build number must not depend on git: a copy of the tree without .git (for example
-    # the space-free copy used for local ESP32 builds) otherwise got a plain "2.8.3", and the app then took the node
+    # the space-free copy used for local ESP32 builds) otherwise got a plain "2.8.4", and the app then took the node
     # for an old firmware and hid the FW+ screens.
     sha = None
     try:
@@ -57,10 +57,10 @@ def readProps(prefsLoc, buildSuffix=""):
     else:
         verObj["long"] = verObj["short"]
         verObj["deb"] = "{}.{}~{}".format(verObj["short"], run_number, build_location)
-    hydraBuild = readHydraBuild(os.path.dirname(os.path.abspath(prefsLoc)))
-    if hydraBuild is not None:
-        # "2.8.3.1371": the commit sha stays in "deb" and in git, firmware_version only fits 17 chars
-        fwPlusVersion = "{}{}".format(HYDRA_SERIES, hydraBuild)
+    fwPlusBuild = readFwPlusBuild(os.path.dirname(os.path.abspath(prefsLoc)))
+    if fwPlusBuild is not None:
+        # "2.8.4.13732": the commit sha stays in "deb" and in git, firmware_version only fits 17 chars
+        fwPlusVersion = "{}{}".format(HYDRA_SERIES, fwPlusBuild)
         hydraVersion = "{}.{}{}".format(verObj["short"], fwPlusVersion, buildSuffix)[:MAX_VERSION_LEN]
         verObj["fw_plus_version"] = fwPlusVersion
         verObj["long"] = hydraVersion
