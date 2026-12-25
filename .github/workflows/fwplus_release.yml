@@ -1,9 +1,11 @@
 # firmware-plus137 (FW+) release build.
 #
-# Pushing a tag v<major.minor.build>.137<fwplus_build> (e.g. v2.8.4.13732) builds every release env in parallel, packs
+# Pushing a tag v<major.minor.build>.137<fwplus_build> (e.g. v2.8.4.13729) builds every release env in parallel, packs
 # the files with bin/fwplus_pack_release.py (version check in every image, ESP32 .factory.bin and .bin, nRF52 .uf2 and
 # -ota.zip, SHA256SUMS.txt) and creates a DRAFT GitHub release. Review it, add the release notes and publish it by hand.
 # It can also be started by hand for an existing tag (Actions -> FW+ release -> Run workflow).
+# Development builds in firmware-plus137-dev carry the number of the next stable build plus "-dev<N>" in the tag
+# (v2.8.4.13730-dev2); the images carry the plain version, so dev builds do not use up stable numbers.
 # The build uses the placeholders in variants/esp32/diy/hydra/platformio.ini; no secrets are needed.
 name: FW+ release
 
@@ -13,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build, e.g. v2.8.4.13732'
+        description: 'Existing tag to build, e.g. v2.8.4.13729'
         required: true
       envs:
         description: >-
@@ -47,7 +49,10 @@ jobs:
         run: |
           base=$(python3 -c "import configparser as c; p=c.ConfigParser(); p.read('version.properties'); v=p['VERSION']; print(f\"{v['major'].strip()}.{v['minor'].strip()}.{v['build'].strip()}\")")
           fwplus="137$(tr -d '[:space:]' < fwplus_build.txt)"
-          if [ "$TAG" != "v${base}.${fwplus}" ]; then
+          tag_version="$TAG"
+          # A dev build's tag ends in "-dev<N>" (firmware-plus137-dev only).
+          if [ "$GITHUB_REPOSITORY" = "And137/firmware-plus137-dev" ]; then tag_version="${TAG%-dev[0-9]*}"; fi
+          if [ "$tag_version" != "v${base}.${fwplus}" ]; then
             echo "::error file=fwplus_build.txt::tag $TAG does not match v${base}.${fwplus}"
             exit 1
           fi

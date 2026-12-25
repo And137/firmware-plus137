@@ -349,7 +349,7 @@ Import("projenv")
 prefsLoc = projenv["PROJECT_DIR"] + "/version.properties"
 
 # hydra: version suffix "Hy" plus flags from the env's build_flags: "P" = E22P module (USE_EBYTE_E22P),
-# "R" = PSRAM (BOARD_HAS_PSRAM): "2.8.4.13732Hy", "HyP", "HyR", "HyPR"; "G" = Bluetooth link grace
+# "R" = PSRAM (BOARD_HAS_PSRAM): "2.8.4.13729Hy", "HyP", "HyR", "HyPR"; "G" = Bluetooth link grace
 # (FWPLUS_BLE_LINK_GRACE, env hydra_blegrace, from 13728): "HyG".
 def hydra_version_suffix():
     flags = env.GetProjectOption("build_flags", [])
@@ -360,7 +360,7 @@ def hydra_version_suffix():
     return "Hy" + ("P" if e22p else "") + ("R" if psram else "") + ("G" if grace else "")
 
 
-# fw+: version suffix for the other boards built in this fork ("2.8.4.13732Xn")
+# fw+: version suffix for the other boards built in this fork ("2.8.4.13729Xn")
 BOARD_VERSION_SUFFIX = {
     "nrf52_promicro_diy_tcxo": "nF",
     "nrf52_promicro_diy_bmnode": "nB",

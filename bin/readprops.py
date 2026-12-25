@@ -4,9 +4,9 @@ import os
 run_number = os.getenv('GITHUB_RUN_NUMBER', '0')
 build_location = os.getenv('BUILD_LOCATION', 'local')
 
-# fw+: build counter of the firmware-plus137 line, shared by every board (was hydra_build.txt up to build 13731)
+# fw+: build counter of the firmware-plus137 line, shared by every board (was hydra_build.txt up to build 13728)
 FWPLUS_BUILD_FILE = "fwplus_build.txt"
-# hydra: version format "<major>.<minor>.<build>.137<fw+ build><board suffix>", e.g. "2.8.4.13732HyPR"; the suffix
+# hydra: version format "<major>.<minor>.<build>.137<fw+ build><board suffix>", e.g. "2.8.4.13729HyPR"; the suffix
 # comes from platformio-custom.py (Hy/HyP/HyR/HyPR Hydra, nF, Xn, Xs). 137 marks the firmware-plus137 line; the build counter restarted at 1 with it. The same
 # "137<build>" number is the FW+ version OnDemand reports (FW_PLUS_VERSION).
 HYDRA_SERIES = 137
@@ -24,7 +24,7 @@ def readFwPlusBuild(projectDir):
 def readProps(prefsLoc, buildSuffix=""):
     """Read the version of our project as a string
 
-    buildSuffix is appended to the FW+ build number ("2.8.4.13732HyPR"; board suffixes in platformio-custom.py)."""
+    buildSuffix is appended to the FW+ build number ("2.8.4.13729HyPR"; board suffixes in platformio-custom.py)."""
 
     config = configparser.RawConfigParser()
     config.read(prefsLoc)
@@ -59,7 +59,7 @@ def readProps(prefsLoc, buildSuffix=""):
         verObj["deb"] = "{}.{}~{}".format(verObj["short"], run_number, build_location)
     fwPlusBuild = readFwPlusBuild(os.path.dirname(os.path.abspath(prefsLoc)))
     if fwPlusBuild is not None:
-        # "2.8.4.13732": the commit sha stays in "deb" and in git, firmware_version only fits 17 chars
+        # "2.8.4.13729": the commit sha stays in "deb" and in git, firmware_version only fits 17 chars
         fwPlusVersion = "{}{}".format(HYDRA_SERIES, fwPlusBuild)
         hydraVersion = "{}.{}{}".format(verObj["short"], fwPlusVersion, buildSuffix)[:MAX_VERSION_LEN]
         verObj["fw_plus_version"] = fwPlusVersion

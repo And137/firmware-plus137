@@ -1,7 +1,7 @@
 """Pack FW+ release files from .pio/build into one folder.
 
 Usage: python bin/fwplus_pack_release.py <build dir, e.g. .pio/build> <out dir> <fw+ version, e.g. 1373> [<loader dir>]
-Used by .github/workflows/fwplus_release.yml and for local releases. The base version (2.8.4 from 13732) comes from
+Used by .github/workflows/fwplus_release.yml and for local releases. The base version (2.8.4 from 13729) comes from
 version.properties.
 
 - Checks the version string baked into every image (2.8.4.<fw+ version><board suffix>); stops on a mismatch.
@@ -64,9 +64,9 @@ def one(env, pattern):
 
 
 def check_version(env, path):
-    # Skips the ESP-IDF app descriptor ("v2.8.4.13732", from git describe when HEAD carries the release tag): only the
+    # Skips the ESP-IDF app descriptor ("v2.8.4.13729", from git describe when HEAD carries the release tag): only the
     # firmware's own version string, which ends in the board suffix, is checked. Any other byte may precede the string:
-    # the linker can place it right after binary data without a NUL (13732 t-echo: "...|\x92H2.8.4.13732TE").
+    # the linker can place it right after binary data without a NUL (a t-echo build: "...|\x92H2.8.4.137<build>TE").
     data = open(path, "rb").read()
     want = f"{BASE}.{B}{SUF[env]}"
     found = set(m.group().decode() for m in re.finditer(rb"(?<![v.\d])" + re.escape(BASE.encode()) + rb"\.137\d+(?:[A-Za-z][A-Za-z0-9]{0,3})?(?=\x00)", data))
