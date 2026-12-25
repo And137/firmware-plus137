@@ -4,6 +4,9 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
+## Build 13731 (2026-12-25), dev
+- Favorites: a favorite set by bare node ID (13730) is kept at restart. At boot the node drops entries that have no NodeInfo, keeping only ignored nodes; it now keeps favorites too. In 13730 a favorite for a node not heard yet was lost at the next restart.
+
 ## Build 13730 (2026-12-25), dev
 - Favorites: `set_favorite_node` now creates the node entry when the node has not been heard yet, as `set_ignored_node` already did, so a favorite sent by a remote admin (or the phone) before the node was heard sticks; the name and key come with its NodeInfo later. The entry has no key yet, so the first NodeInfo of the node fills it in. Stock firmware and older FW+ still drop a favorite for a node they have not heard (and confirm the change anyway); Mesh+ keeps sending `set_favorite_node` alone to them, as the CLI does. Never for our own node, the broadcast or reserved numbers (0-9).
 

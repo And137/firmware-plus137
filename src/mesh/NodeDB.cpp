@@ -2313,8 +2313,9 @@ void NodeDB::cleanupMeshDB()
         meshtastic_NodeInfoLite &n = meshNodes->at(i);
         // Keep ignored (blocked) nodes even without user info: a block set by
         // bare node ID has no NodeInfo and would otherwise be purged here,
-        // silently dropping the block.
-        if (nodeInfoLiteHasUser(&n) || nodeInfoLiteIsIgnored(&n)) {
+        // silently dropping the block. FW+ 13731: favorites too, since 13730
+        // creates them by bare node ID (set_favorite_node) the same way.
+        if (nodeInfoLiteHasUser(&n) || nodeInfoLiteIsIgnored(&n) || nodeInfoLiteIsFavorite(&n)) {
             if (n.public_key.size > 0) {
                 if (memfll(n.public_key.bytes, 0, n.public_key.size)) {
                     n.public_key.size = 0;
