@@ -545,6 +545,12 @@ bool AdminModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, meshta
     case meshtastic_AdminMessage_set_favorite_node_tag: {
         LOG_INFO("Client got set_favorite_node");
         meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(r->set_favorite_node);
+        // FW+ 13730: like set_ignored_node, create the entry for a node not heard yet, so a favorite sent before the node
+        // was heard (e.g. by a remote admin) sticks; its name and key come with its NodeInfo later. Never for our own,
+        // the broadcast or a reserved number (0-9).
+        const NodeNum favNum = r->set_favorite_node;
+        if (node == NULL && favNum >= 10 && favNum != NODENUM_BROADCAST && favNum != nodeDB->getNodeNum())
+            node = nodeDB->getOrCreateMeshNode(favNum);
         if (node != NULL) {
             if (nodeDB->setProtectedFlag(node, NODEINFO_BITFIELD_IS_FAVORITE_MASK, true)) {
                 saveChanges(SEGMENT_NODEDATABASE, false);

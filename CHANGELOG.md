@@ -4,6 +4,9 @@ Changes per build of FW+137 (firmware-plus137), newest first. Boards, version st
 configuration are described in [README.md](README.md). Builds up to 40 used the old numbering; from 1371 the version is
 `2.8.3.137<build>`.
 
+## Build 13730 (2026-12-25), dev
+- Favorites: `set_favorite_node` now creates the node entry when the node has not been heard yet, as `set_ignored_node` already did, so a favorite sent by a remote admin (or the phone) before the node was heard sticks; the name and key come with its NodeInfo later. Stock firmware still drops such a favorite, so Mesh+ 137.39 sends the contact first to stock firmware and older FW+, as the stock app does. Never for our own node, the broadcast or reserved numbers (0-9).
+
 ## Build 13729 (2026-12-25), dev
 - 16 channels: the 8 stock channels plus 8 FW+ channels (9-16 in Mesh+). The FW+ channels are kept in their own file `/prefs/channels-ext.proto`, so `channels.proto` stays as in stock firmware. The node sends channels 9-16 only to Mesh+ 137.38 or later (it says so in its heartbeat); stock apps and older Mesh+ see the usual 8. Going back to 13728 or to stock firmware keeps channels 1-8 and drops 9-16.
 - Security fixes from stock firmware (develop, November and December 2026): admin (#12242, #12729, #12746, #12748, #12762), PKI and routing (#12479, #12612, #12637, #12734, #12743), MQTT (#12728, #12737, #12764), phone API lockdown (#12727), file handling (#12731), low-entropy factory keys of Seeed XIAO nRF52840 kits (#12692). #12479: a node number is never taken from the reserved range (0-9, broadcast); a node stuck with one gets a new key at boot.
