@@ -79,7 +79,7 @@ Based on the stock Meshtastic release v2.8.4 (2026-12-24), merged in at build 13
 `develop` from 2026-11-02.
 The Pro-micro builds leave out a few stock features to fit the flash (from 13732): the display mirror to the app, the
 radar view of the bearings/distance frame and waypoints on the node (screen display and geofence alerts; the app still
-receives, shows and sends waypoints). The Pro-micro Bluetooth -> UDP build (`BnF`) leaves out Canned Messages as well.
+receives, shows and sends waypoints). All Bluetooth -> UDP builds (`_bleudp`) leave out Canned Messages (from 13732).
 
 ## Version string
 
