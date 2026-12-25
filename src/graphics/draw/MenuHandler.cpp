@@ -1619,6 +1619,7 @@ void menuHandler::positionBaseMenu()
     screen->showOverlayBanner(bannerOptions);
 }
 
+#if HAS_RADAR_VIEW
 void menuHandler::radarBearingsMenu()
 {
     enum optionsNumbers { Back, TrackingView, ToggleHeading, ToggleFavorites, ZoomIn, ZoomOut };
@@ -1669,6 +1670,7 @@ void menuHandler::radarBearingsMenu()
     };
     screen->showOverlayBanner(bannerOptions);
 }
+#endif // HAS_RADAR_VIEW
 
 void menuHandler::environmentTelemetryMenu()
 {
@@ -1754,7 +1756,7 @@ void menuHandler::nodeListMenu()
 #endif
     optionsEnumArray[options++] = NodePicker;
 
-#if HAS_GPS
+#if HAS_GPS && HAS_RADAR_VIEW
     optionsArray[options] = "Tracking View";
     optionsEnumArray[options++] = TrackingView;
 #endif

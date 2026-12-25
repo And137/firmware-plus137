@@ -2450,6 +2450,7 @@ int Screen::handleInputEvent(const InputEvent *event)
                            this->ui->getUiState()->currentFrame >= framesetInfo.positions.firstFavorite &&
                            this->ui->getUiState()->currentFrame <= framesetInfo.positions.lastFavorite) {
                     menuHandler::favoriteBaseMenu();
+#if HAS_RADAR_VIEW
                 } else if ((this->ui->getUiState()->currentFrame == framesetInfo.positions.nodelist_location ||
                             this->ui->getUiState()->currentFrame == framesetInfo.positions.nodelist_bearings) &&
                            config.display.bearings_view_radar) {
@@ -2457,6 +2458,7 @@ int Screen::handleInputEvent(const InputEvent *event)
                     // radar-specific options menu (zoom, heading, favorites filter,
                     // Tracking View picker).
                     menuHandler::radarBearingsMenu();
+#endif
                 } else if (this->ui->getUiState()->currentFrame == framesetInfo.positions.nodelist_nodes ||
                            this->ui->getUiState()->currentFrame == framesetInfo.positions.nodelist_location ||
                            this->ui->getUiState()->currentFrame == framesetInfo.positions.nodelist_lastheard ||

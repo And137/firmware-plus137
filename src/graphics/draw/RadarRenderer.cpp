@@ -1,5 +1,5 @@
 #include "configuration.h"
-#if HAS_SCREEN
+#if HAS_RADAR_VIEW
 #include "MeshService.h"
 #include "NodeDB.h"
 #include "RadarRenderer.h"
@@ -580,4 +580,4 @@ void drawRadarOverlay(OLEDDisplay *display, int16_t x, int16_t y)
 
 } // namespace RadarRenderer
 } // namespace graphics
-#endif // HAS_SCREEN
+#endif // HAS_RADAR_VIEW

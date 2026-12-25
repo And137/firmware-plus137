@@ -706,6 +706,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define HAS_SCREEN_MIRROR 0
 #endif
 
+// FW+: FWPLUS_EXCLUDE_RADAR=1 drops the radar view of the bearings/distance frame (RadarRenderer), for boards short
+// of flash; that frame then always shows the bearings list.
+#if HAS_SCREEN && !(FWPLUS_EXCLUDE_RADAR)
+#define HAS_RADAR_VIEW 1
+#else
+#define HAS_RADAR_VIEW 0
+#endif
+
 // MUI streams RGB565 dirty rects and needs a device-ui carrying DisplayMirror, so it is opt-in.
 #if HAS_SCREEN_MIRROR && HAS_TFT && defined(MESHTASTIC_MUI_MIRROR)
 #define HAS_MUI_MIRROR 1

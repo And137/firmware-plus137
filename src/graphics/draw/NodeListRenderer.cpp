@@ -870,12 +870,14 @@ void drawDynamicListScreen_Location(OLEDDisplay *display, OLEDDisplayUiState *st
     }
 #endif
 
+#if HAS_RADAR_VIEW
     // Radar replaces the distance/bearings render path.
     if (config.display.bearings_view_radar) {
         // RadarRenderer owns the BT/API icon to avoid wiping radar content.
         graphics::RadarRenderer::drawRadarOverlay(display, x, y);
         return;
     }
+#endif
     // On very first call (on boot or state enter)
     if (lastRenderedMode == MODE_COUNT_LOCATION) {
         currentMode_Location = MODE_DISTANCE;
@@ -928,11 +930,13 @@ void drawDistanceScreen(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t
 #endif
 void drawNodeListWithCompasses(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
+#if HAS_RADAR_VIEW
     // E-ink registers this as its own Bearings frame, bypassing the radar check in the Location frame.
     if (config.display.bearings_view_radar) {
         graphics::RadarRenderer::drawRadarOverlay(display, x, y);
         return;
     }
+#endif
     float headingRadian = 0.0f;
     const auto *ourNode = nodeDB->getMeshNode(nodeDB->getNodeNum());
     meshtastic_PositionLite ourSelfPos;
