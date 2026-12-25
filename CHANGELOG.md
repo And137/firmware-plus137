@@ -5,7 +5,7 @@ configuration are described in [README.md](README.md). Builds up to 40 used the 
 `2.8.3.137<build>`.
 
 ## Build 13730 (2026-12-25), dev
-- Favorites: `set_favorite_node` now creates the node entry when the node has not been heard yet, as `set_ignored_node` already did, so a favorite sent by a remote admin (or the phone) before the node was heard sticks; the name and key come with its NodeInfo later. Stock firmware still drops such a favorite, so Mesh+ 137.39 sends the contact first to stock firmware and older FW+, as the stock app does. Never for our own node, the broadcast or reserved numbers (0-9).
+- Favorites: `set_favorite_node` now creates the node entry when the node has not been heard yet, as `set_ignored_node` already did, so a favorite sent by a remote admin (or the phone) before the node was heard sticks; the name and key come with its NodeInfo later. The entry has no key yet, so the first NodeInfo of the node fills it in. Stock firmware and older FW+ still drop a favorite for a node they have not heard (and confirm the change anyway); Mesh+ keeps sending `set_favorite_node` alone to them, as the CLI does. Never for our own node, the broadcast or reserved numbers (0-9).
 
 ## Build 13729 (2026-12-25), dev
 - 16 channels: the 8 stock channels plus 8 FW+ channels (9-16 in Mesh+). The FW+ channels are kept in their own file `/prefs/channels-ext.proto`, so `channels.proto` stays as in stock firmware. The node sends channels 9-16 only to Mesh+ 137.38 or later (it says so in its heartbeat); stock apps and older Mesh+ see the usual 8. Going back to 13728 or to stock firmware keeps channels 1-8 and drops 9-16.
