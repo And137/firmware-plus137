@@ -177,6 +177,9 @@ class MeshService
      */
     void handleToRadio(meshtastic_MeshPacket &p);
 
+    /// Transparent mode: hand a raw LoRa frame to the client without decrypting it. Takes ownership of p.
+    void handleTransparentFromRadio(meshtastic_MeshPacket *p);
+
 #if MESHTASTIC_ENABLE_FRAME_INJECTION
     /// Test/debug seam (build-flag gated, off by default): deliver a client-supplied frame into the
     /// receive pipeline as if it had arrived off the LoRa chip. See the definition for the wire format.
@@ -225,6 +228,13 @@ class MeshService
 
     bool isToPhoneQueueEmpty();
 
+    /// Most packets waiting for the phone that still let a client-only telemetry reading in
+    static constexpr int TOPHONE_TELEMETRY_MAX_QUEUED = 3;
+
+    /// Room for a client-only telemetry reading: modules whose timers line up still get through, and a node with no
+    /// client keeps no more than a few of its own readings queued, leaving the rest for received mesh traffic
+    bool hasToPhoneRoomForTelemetry();
+
     ErrorCode sendQueueStatusToPhone(const meshtastic_QueueStatus &qs, ErrorCode res, uint32_t mesh_packet_id);
 
     /// Seconds since the packet arrived, or SINCE_UNKNOWN if it carries no trustworthy rx_time.
@@ -239,6 +249,9 @@ class MeshService
     /// Handle a packet that just arrived from the radio.  This method does _not_ free the provided packet.  If it
     /// needs to keep the packet around it makes a copy
     int handleFromRadio(const meshtastic_MeshPacket *p);
+
+    /// Transparent mode: queue a client frame on the radio verbatim and report the result to the client.
+    void handleTransparentToRadio(const meshtastic_MeshPacket &p);
     friend class RoutingModule;
     friend class AdminModule; // delivers remote admin to the client in RoutingModule's place
 #ifdef PIO_UNIT_TESTING

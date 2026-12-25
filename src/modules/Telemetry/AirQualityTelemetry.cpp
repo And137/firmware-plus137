@@ -41,6 +41,9 @@ static constexpr uint16_t TX_HISTORY_KEY_AIR_QUALITY_TELEMETRY = 0x8004;
 #if __has_include(<Seeed_HM330X.h>)
 #include "Sensor/HM330XSensor.h"
 #endif
+#if ARCH_PORTDUINO
+#include "Sensor/CommandSensor.h"
+#endif
 
 void AirQualityTelemetryModule::i2cScanFinished(ScanI2C *i2cScanner)
 {
@@ -110,6 +113,16 @@ void AirQualityTelemetryModule::i2cScanFinished(ScanI2C *i2cScanner)
     }
 
     // order by priority of metrics/values (low top, high bottom)
+#if ARCH_PORTDUINO
+    // Not an I2C device. Only added on the first scan; added first so it is read last and wins a shared field.
+    if (firstTime) {
+        auto *commandSensor = new CommandSensor(CommandSensorFields::Message::AirQuality);
+        if (commandSensor->initDevice(nullptr, nullptr))
+            sensors.push_front(commandSensor);
+        else
+            delete commandSensor;
+    }
+#endif
     addSensor<PMSA003ISensor>(i2cScanner, ScanI2C::DeviceType::PMSA003I);
     addSensor<SEN5XSensor>(i2cScanner, ScanI2C::DeviceType::SEN5X);
     addSensor<SEN6XSensor>(i2cScanner, ScanI2C::DeviceType::SEN6X);
@@ -186,7 +199,7 @@ int32_t AirQualityTelemetryModule::runOnce()
             airTime->isTxAllowedChannelUtil(config.device.role != meshtastic_Config_DeviceConfig_Role_SENSOR) &&
             airTime->isTxAllowedAirUtil();
 
-        bool phoneAllowed = service->isToPhoneQueueEmpty();
+        bool phoneAllowed = service->hasToPhoneRoomForTelemetry();
 
         // Wake up the sensor in either one of these conditions:
         // - We can publish the data on the mesh shortly
@@ -396,6 +409,11 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
 bool AirQualityTelemetryModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, meshtastic_Telemetry *t)
 {
     if (t->which_variant == meshtastic_Telemetry_air_quality_metrics_tag) {
+        // A request sets the variant with no fields: it is not a reading, so it must not replace the stored measurement.
+        // ProtobufModule zeroes the struct before decoding, so an empty one compares equal to init_zero.
+        static const meshtastic_AirQualityMetrics empty = meshtastic_AirQualityMetrics_init_zero;
+        if (memcmp(&t->variant.air_quality_metrics, &empty, sizeof(empty)) == 0)
+            return false;
 #if defined(DEBUG_PORT) && !defined(DEBUG_MUTE)
         const char *sender = getSenderShortName(mp);
 
@@ -543,6 +561,7 @@ bool AirQualityTelemetryModule::sendTelemetry(NodeNum dest, bool phoneOnly)
                     meshtastic_ClientNotification *notification = clientNotificationPool.allocZeroed();
                     if (notification) {
                         notification->level = meshtastic_LogRecord_Level_INFO;
+                        notification->type = meshtastic_ClientNotification_NotificationType_TELEMETRY_SENT_SLEEPING;
                         notification->time = getValidTime(RTCQualityFromNet);
                         sprintf(notification->message, "Sending telemetry and sleeping for %us interval in a moment",
                                 Default::getConfiguredOrDefaultMs(moduleConfig.telemetry.air_quality_interval,

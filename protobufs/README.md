@@ -15,7 +15,7 @@ The [Protobuf](https://developers.google.com/protocol-buffers) message definitio
 
 - TypeScript package: `packages/ts`
 - Rust package: `packages/rust`
-- Kotlin Multiplatform package (Wire): `packages/kmp`
+- Kotlin Multiplatform package (Wire, built with the Kotlin Toolchain): `packages/kmp`
 
 ## Field metadata
 

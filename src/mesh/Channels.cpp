@@ -247,6 +247,12 @@ void Channels::initDefaultChannel(ChannelIndex chIndex)
     }
 
 #undef USERPREFS_APPLY_CHANNEL
+
+    // Licensed operation may not encrypt: a restored primary would hand its key to every keyless secondary
+    if (owner.is_licensed) {
+        channelSettings.psk.bytes[0] = 0;
+        channelSettings.psk.size = 0;
+    }
 }
 
 CryptoKey Channels::getKey(ChannelIndex chIndex)
@@ -335,10 +341,8 @@ void Channels::initDefaults()
 #endif
 }
 
-void Channels::onConfigChanged()
+bool Channels::resolvePrimaryIndex()
 {
-    // Make sure the phone hasn't mucked anything up. Settle the primary first: fixupChannel()
-    // hashes through getKey(), which follows a keyless secondary to primaryIndex.
     bool hasPrimary = false;
     for (int i = 0; i < getNumChannels(); i++) {
         meshtastic_Channel &ch = getByIndex(i);
@@ -353,6 +357,14 @@ void Channels::onConfigChanged()
             hasPrimary = true;
         }
     }
+    return hasPrimary;
+}
+
+void Channels::onConfigChanged()
+{
+    // Make sure the phone hasn't mucked anything up. Settle the primary first: fixupChannel()
+    // hashes through getKey(), which follows a keyless secondary to primaryIndex.
+    bool hasPrimary = resolvePrimaryIndex();
 
     for (int i = 0; i < getNumChannels(); i++)
         fixupChannel(i);

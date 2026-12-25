@@ -127,8 +127,8 @@ DeviceState versions used to be defined in the .proto file but really only this 
 // NodeDatabase slim-schema legacy gate (NodeDB.cpp, `nodeDatabase.version < CUR_VER`),
 // so bumping it would wrongly re-run the v24 legacy decoder on already-migrated v25
 // node DBs. This watermark is stamped only onto channelFile.version / moduleConfig.version
-// once the opt-in migration has run. RESERVES 26 - the next real on-disk schema change
-// should raise DEVICESTATE_CUR_VER to 27, not 26.
+// once the opt-in migration has run, and onto fresh module defaults. RESERVES 26 - the next
+// real on-disk schema change should raise DEVICESTATE_CUR_VER to 27, not 26.
 #define POSITION_TELEMETRY_OPTIN_VER 26
 
 extern meshtastic_DeviceState devicestate;
@@ -207,6 +207,9 @@ inline bool isRadioProfileFile(const char *filename)
     return strcmp(filename, configFileName) == 0 || strcmp(filename, channelFileName) == 0 ||
            strcmp(filename, channelExtFileName) == 0 || strcmp(filename, backupFileName) == 0;
 }
+
+/// How many seconds since we last heard from a node before it is considered offline (2 hrs)
+#define NUM_ONLINE_SECS (60 * 60 * 2)
 
 /// "No trustworthy arrival time", as distinct from "zero seconds ago". Deliberately huge so the
 /// display formatters fall into their existing unknown-age branches ("unknown age" / "?").
@@ -326,6 +329,15 @@ struct LoraSlotSnapshot {
 /// Normalises to the modem fields actually in force, so editing a dormant one is not a slot change.
 LoraSlotSnapshot loraSlotSnapshotFrom(const meshtastic_Config_LoRaConfig &lora, const char *primaryChannelName);
 
+/// An EnvironmentMetrics held protobuf-encoded. A real sensor sets a handful of its 38 optional fields, so this is
+/// ~15-40 B where the decoded struct is 304 B. The bytes are exactly what nodes.proto stores for the submessage.
+struct PackedEnvironmentMetrics {
+    std::vector<uint8_t> bytes;
+
+    bool pack(const meshtastic_EnvironmentMetrics &metrics);
+    bool unpack(meshtastic_EnvironmentMetrics &out) const;
+};
+
 class NodeDB
 {
     // NodeNum provisionalNodeNum; // if we are trying to find a node num this is our current attempt
@@ -351,7 +363,7 @@ class NodeDB
     std::map<NodeNum, meshtastic_DeviceMetrics> nodeTelemetry;
 #endif
 #if !MESHTASTIC_EXCLUDE_ENVIRONMENTDB
-    std::map<NodeNum, meshtastic_EnvironmentMetrics> nodeEnvironment;
+    std::map<NodeNum, PackedEnvironmentMetrics> nodeEnvironment;
 #endif
 #if !MESHTASTIC_EXCLUDE_STATUSDB
     std::map<NodeNum, meshtastic_StatusMessage> nodeStatus;
@@ -370,6 +382,16 @@ class NodeDB
     bool saveToDisk(int saveWhat = SEGMENT_CONFIG | SEGMENT_MODULECONFIG | SEGMENT_DEVICESTATE | SEGMENT_CHANNELS |
                                    SEGMENT_NODEDATABASE);
 
+    /// Format the filesystem and write every segment back from RAM, for a filesystem that can no longer be written.
+    /// Records FLASH_CORRUPTION_RECOVERABLE if the segments land again, FLASH_CORRUPTION_UNRECOVERABLE if not.
+    /// @return true if every segment was saved again
+    bool formatAndResave();
+
+    /// Why formatAndResave() would not format now. LOW_POWER, FILE_TRANSFER and SETTINGS_LOADING clear on their own;
+    /// CONFIG_UNDECODED lasts the boot, RECENT_FORMAT the format backoff.
+    enum class FormatBlock : uint8_t { NONE, LOW_POWER, FILE_TRANSFER, SETTINGS_LOADING, CONFIG_UNDECODED, RECENT_FORMAT };
+    FormatBlock formatBlock() const;
+
     /// Write node changes that were deferred, at most once a minute. Called from the main loop.
     void saveNodeDatabaseIfDirty();
 
@@ -386,6 +408,10 @@ class NodeDB
     /// given a subpacket sniffed from the network, update our DB state
     /// we updateGUI and updateGUIforNode if we think our this change is big enough for a redraw
     void updateFrom(const meshtastic_MeshPacket &p);
+
+    /// Record that a node already in the database was heard over our radio. Runs for every decoded radio
+    /// packet, so it covers the ones updateFrom() never sees; admits no node.
+    void noteRfHear(const meshtastic_MeshPacket &mp);
 
     /// Re-read which slot this radio is committed to. Cheap, touches no node and writes nothing, so
     /// it is safe on every config write - a client hopping presets just moves it and moves it back.
@@ -414,8 +440,14 @@ class NodeDB
     void updateTelemetry(uint32_t nodeId, const meshtastic_Telemetry &t, RxSource src = RX_SRC_RADIO);
 
     /** Update user info and channel for this node based on received user data.
-     * A known signer's identity is only learned when xeddsaSigned; defaults false so callers fail closed. */
-    bool updateUser(uint32_t nodeId, meshtastic_User &p, uint8_t channelIndex = 0, bool xeddsaSigned = false);
+     * A known signer's identity is only learned when xeddsaSigned; defaults false so callers fail closed.
+     * A PKI packet proves no channel key, so pkiEncrypted leaves the stored channel unchanged. */
+    bool updateUser(uint32_t nodeId, meshtastic_User &p, uint8_t channelIndex = 0, bool xeddsaSigned = false,
+                    bool pkiEncrypted = false);
+
+    /// The channel settings changed: a stored channel was proved under the old ones, so none counts until proved again.
+    /// @return true if the node database needs saving: a proof cleared now, or one cleared earlier not yet on disk.
+    bool forgetChannelProofs();
 
     /*
      * Sets a node either favorite or unfavorite. Returns true if the node ends
@@ -608,11 +640,7 @@ class NodeDB
         meshtastic_DeviceMetrics scratch;
         return copyNodeTelemetry(n, scratch);
     }
-    bool hasNodeEnvironment(NodeNum n) const
-    {
-        meshtastic_EnvironmentMetrics scratch;
-        return copyNodeEnvironment(n, scratch);
-    }
+    bool hasNodeEnvironment(NodeNum n) const;
     bool hasNodeStatus(NodeNum n) const
     {
         meshtastic_StatusMessage scratch;
@@ -691,6 +719,10 @@ class NodeDB
     /// @return true if my_node_num moved; the caller must then also persist SEGMENT_DEVICESTATE | SEGMENT_NODEDATABASE.
     bool ensurePkiIdentity();
 
+    /// Boot-time clamp of the preset-derived LoRa fields, run once the channels are loaded: the
+    /// frequency slot check hashes the primary channel's name.
+    void clampLoadedLoraConfig();
+
     bool backupPreferences(meshtastic_AdminMessage_BackupLocation location);
     bool restorePreferences(meshtastic_AdminMessage_BackupLocation location,
                             int restoreWhat = SEGMENT_CONFIG | SEGMENT_MODULECONFIG | SEGMENT_DEVICESTATE | SEGMENT_CHANNELS);
@@ -761,6 +793,7 @@ class NodeDB
 
     bool nodeDatabaseDirty = false; // nodes.proto is behind the in-memory db
     uint32_t nodeDatabaseDirtySince = 0; // hydra: millis() of the first save held back by a BLE connection, 0 = none
+    void stampRfHear(meshtastic_NodeInfoLite *info, const meshtastic_MeshPacket &mp);
     int onReboot(void *unused);
     CallbackObserver<NodeDB, void *> rebootObserver = CallbackObserver<NodeDB, void *>(this, &NodeDB::onReboot);
 
@@ -845,6 +878,10 @@ class NodeDB
     /// @return true if the save was successful
     bool saveToDiskNoRetry(int saveWhat);
 
+    /// Set once the constructor's loadFromDisk() returns. Before that, a resave would write defaults over segments
+    /// still on flash, so formatAndResave() waits.
+    bool settingsLoaded = false;
+
     bool saveChannelsToDisk();
     bool saveDeviceStateToDisk();
     bool saveNodeDatabaseToDisk();
@@ -859,6 +896,8 @@ class NodeDB
     // temp vectors. Must be paired - disarm before any other NodeDatabase decode.
     void armNodeDatabaseDecodeTargets();
     void disarmNodeDatabaseDecodeTargets();
+    void armNodeDatabaseEncodeSources();
+    void disarmNodeDatabaseEncodeSources();
 };
 
 extern NodeDB *nodeDB;
@@ -928,9 +967,17 @@ extern uint32_t error_address;
 #define NODEINFO_BITFIELD_HEARD_SLOT_SHIFT 12
 #define NODEINFO_BITFIELD_HEARD_SLOT_BITS 12
 #define NODEINFO_BITFIELD_HEARD_SLOT_MASK (((1u << NODEINFO_BITFIELD_HEARD_SLOT_BITS) - 1) << NODEINFO_BITFIELD_HEARD_SLOT_SHIFT)
-// Bits 24..31 reserved for future single-bit flags.
+// Set when channel was learned from channel-encrypted traffic, which took that slot's key. Clear: the
+// channel is only the default 0, predates this bit (PKI NodeInfo used to set 0), or the channels changed since.
+#define NODEINFO_BITFIELD_CHANNEL_PROVEN_SHIFT 24
+#define NODEINFO_BITFIELD_CHANNEL_PROVEN_MASK (1u << NODEINFO_BITFIELD_CHANNEL_PROVEN_SHIFT)
+// Bits 25..31 reserved for future single-bit flags.
 
 // Convenience accessors so call sites read like the old struct fields.
+inline bool nodeInfoLiteChannelProven(const meshtastic_NodeInfoLite *n)
+{
+    return n && (n->bitfield & NODEINFO_BITFIELD_CHANNEL_PROVEN_MASK);
+}
 inline bool nodeInfoLiteHasUser(const meshtastic_NodeInfoLite *n)
 {
     return n && (n->bitfield & NODEINFO_BITFIELD_HAS_USER_MASK);
