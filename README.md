@@ -2,14 +2,14 @@
 
 <img src=".github/meshtastic_logo.png" alt="Meshtastic Logo" width="80"/>
 
-<h1>firmware+ for Meshtastic devices (Meshtastic develop 2.8.3)</h1>
+<h1>firmware+ for Meshtastic devices (Meshtastic 2.8.4)</h1>
 
 </div>
 
 ## Overview
 
-Fork of the Meshtastic firmware `develop` branch with the FW+ additions, for Meshtastic devices in any role
-(client, router, base station). Build environments:
+Fork of the Meshtastic firmware with the FW+ additions, for Meshtastic devices in any role (client, router, base
+station). From build 13732 it is based on the stock release v2.8.4. Build environments:
 
 | Environment | Board | Suffix in 1371 | Suffix from 1372 |
 | ----------- | ----- | -------------- | ---------------- |
@@ -75,14 +75,19 @@ diagnostics (channel utilization, flash and heap counters, relay and duplicate c
 The Wi-Fi / Bluetooth TX power settings (`wifi_power`, `bt_power`) apply to every ESP32 board (the Bluetooth power is
 read when Bluetooth starts, so a change needs a restart); nRF52 and RP2040 ignore them. The NodeDB write fixes apply to Hydra only; the other boards have the
 FW+ modules and statistics. The Wi-Fi / Bluetooth power code has been tested on Hydra only so far.
-Based on upstream `develop` from 2026-11-02.
+Based on the stock Meshtastic release v2.8.4 (2026-12-24), merged in at build 13732; up to build 13731 on upstream
+`develop` from 2026-11-02.
+The Pro-micro builds leave out a few stock features to fit the flash (from 13732): the display mirror to the app, the
+radar view of the bearings/distance frame and waypoints on the node (screen display and geofence alerts; the app still
+receives, shows and sends waypoints). The Pro-micro Bluetooth -> UDP build (`BnF`) leaves out Canned Messages as well.
 
 ## Version string
 
 `2.8.4.137<build><suffix>`, for example `2.8.4.13732HyPR` for build 32. The build number comes from `fwplus_build.txt`
 (`hydra_build.txt` up to build 13731) and is shared by every environment; the firmware-plus137 numbering restarted at 1
-(builds up to 40 used `2.8.3.<build><suffix>`). Up to build 13731 the version started with `2.8.3`, from 13732 with
-`2.8.4`; the code base stays Meshtastic `develop` 2.8.3 with the fixes listed in [CHANGELOG.md](CHANGELOG.md). The
+(builds up to 40 used `2.8.3.<build><suffix>`). Up to build 13731 the version started with `2.8.3` (code base: stock
+`develop` from 2026-11-02 with the fixes listed in [CHANGELOG.md](CHANGELOG.md)), from 13732 with `2.8.4` (code base:
+stock release v2.8.4). The
 same `137<build>` number is the FW+ version reported over OnDemand. The suffix
 marks the board (see the table above): Hydra `Hy`, plus `P` for the E22P module and `R` for PSRAM; `nF` =
 Pro-micro, `Xn` = Xiao nRF52840, `Xs` = Xiao ESP32-S3, `HeW` / `He3` / `He4` = Heltec WSL V3 / V3 / V4, `Rak` =
